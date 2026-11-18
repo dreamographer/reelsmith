@@ -1,0 +1,255 @@
+"""Telegram approvals for one Reelsmith channel. Stdlib only.
+
+The dashboard long-polls the Telegram Bot API (no public URL needed). Token: TELEGRAM_BOT_TOKEN in ROOT/.env.local
+(read here, never logged). Only the founder's paired chat is obeyed: the dashboard shows a 6-digit pairing code; the
+founder sends it to the bot once and that chat_id is saved in dashboard-data/telegram.json. Everything else is ignored.
+
+Sends: storyboard ready (album of frames + script + buttons), video ready (preview mp4 + caption + buttons),
+published (link). Buttons call back into the dashboard's own review logic, exactly like the dashboard buttons.
+"Changes" asks for a note; the next text message becomes the change request (saved + sent to Claude).
+"""
+import json
+import os
+import random
+import re
+import subprocess
+import threading
+import time
+import urllib.parse
+import urllib.request
+import uuid
+
+API = "https://api.telegram.org/bot{token}/{method}"
+
+
+class TelegramBot:
+    def __init__(self, root, data_dir, hooks, name="this channel", engine=None):
+        """hooks: dict of callables: approve(ep, gate), changes(ep, gate, note), title(ep) -> str,
+        log(msg)."""
+        self.root, self.data = root, data_dir
+        self.name, self.engine = name, engine
+        self.hooks = hooks
+        self.state_path = os.path.join(data_dir, "telegram.json")
+        self.lock = threading.Lock()
+        self.state = self._load()
+        if not self.state.get("pair_code") and not self.state.get("chat_id"):
+            self.state["pair_code"] = f"{random.SystemRandom().randint(0, 999999):06d}"
+            self._save()
+
+    # ---------- config / state ----------
+    def token(self):
+        """TELEGRAM_BOT_TOKEN from the channel's .env, else the shared .env. Each channel needs its own bot."""
+        for base in (self.root, self.engine):
+            if not base:
+                continue
+            try:
+                for line in open(os.path.join(base, ".env"), encoding="utf-8"):
+                    if line.startswith("TELEGRAM_BOT_TOKEN=") and line.split("=", 1)[1].strip().strip('"').strip("'"):
+                        return line.split("=", 1)[1].strip().strip('"').strip("'")
+            except OSError:
+                pass
+        return None
+
+    def _load(self):
+        try:
+            return json.load(open(self.state_path, encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _save(self):
+        tmp = self.state_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.state, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, self.state_path)
+
+    def status(self):
+        return {"configured": bool(self.token()), "paired": bool(self.state.get("chat_id")),
+                "pair_code": None if self.state.get("chat_id") else self.state.get("pair_code"),
+                "bot": self.state.get("bot_username")}
+
+    def unpair(self):
+        with self.lock:
+            self.state.pop("chat_id", None)
+            self.state["pair_code"] = f"{random.SystemRandom().randint(0, 999999):06d}"
+            self._save()
+
+    # ---------- HTTP ----------
+    def call(self, method, params=None, files=None, timeout=60):
+        tok = self.token()
+        if not tok:
+            raise RuntimeError("TELEGRAM_BOT_TOKEN missing in .env.local")
+        url = API.format(token=tok, method=method)
+        if files:
+            boundary = uuid.uuid4().hex
+            body = b""
+            for k, v in (params or {}).items():
+                body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n").encode() + \
+                        (v if isinstance(v, bytes) else str(v).encode()) + b"\r\n"
+            for k, (fname, data, ctype) in files.items():
+                body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"; filename=\"{fname}\"\r\n"
+                         f"Content-Type: {ctype}\r\n\r\n").encode() + data + b"\r\n"
+            body += f"--{boundary}--\r\n".encode()
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        else:
+            req = urllib.request.Request(url, data=urllib.parse.urlencode(
+                {k: (json.dumps(v) if isinstance(v, (dict, list)) else v) for k, v in (params or {}).items()}).encode())
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                d = json.load(r)
+        except urllib.error.HTTPError as e:
+            try:
+                d = json.load(e)
+            except Exception:
+                d = {"ok": False, "description": f"HTTP {e.code}"}
+        if not d.get("ok"):
+            raise RuntimeError(f"telegram {method}: {d.get('description')}")
+        return d.get("result")
+
+    def send(self, text, buttons=None):
+        cid = self.state.get("chat_id")
+        if not cid:
+            return None
+        p = {"chat_id": cid, "text": text[:4000], "disable_web_page_preview": "true"}
+        if buttons:
+            p["reply_markup"] = {"inline_keyboard": buttons}
+        return self.call("sendMessage", p)
+
+    # ---------- outgoing notifications ----------
+    def storyboard_ready(self, ep):
+        cid = self.state.get("chat_id")
+        if not cid:
+            return False
+        d = os.path.join(self.root, ep)
+        scenes = json.load(open(os.path.join(d, "storyboard", "scenes.json"), encoding="utf-8"))
+        title = self.hooks["title"](ep)
+        thumbs = [(s["n"], os.path.join(d, "storyboard", f"thumb{s['n']:02d}.jpg")) for s in scenes]
+        thumbs = [(n, p) for n, p in thumbs if os.path.isfile(p)]
+        for i in range(0, len(thumbs), 10):
+            chunk = thumbs[i:i + 10]
+            media, files = [], {}
+            for n, p in chunk:
+                key = f"f{n}"
+                media.append({"type": "photo", "media": f"attach://{key}", "caption": f"Scene {n}"})
+                files[key] = (f"scene{n}.jpg", open(p, "rb").read(), "image/jpeg")
+            if i == 0:
+                media[0]["caption"] = f"📖 Storyboard ready: {title}\nScene 1"
+            self.call("sendMediaGroup", {"chat_id": cid, "media": json.dumps(media)}, files=files, timeout=120)
+        lines = []
+        for s in scenes:
+            lines.append(f"{s['n']}. {s.get('vo', '')}")
+        script = "\n\n".join(lines)
+        for k in range(0, len(script), 3500):
+            self.send(script[k:k + 3500])
+        self.send(f"Approve the storyboard for “{title}”? Approving makes the video (clips, sounds, voice, render).",
+                  [[{"text": "✅ Approve storyboard", "callback_data": f"ap:script:{ep}"}],
+                   [{"text": "✏️ Changes", "callback_data": f"ch:script:{ep}"}]])
+        return True
+
+    def video_ready(self, ep, video_path):
+        cid = self.state.get("chat_id")
+        if not cid or not os.path.isfile(video_path):
+            return False
+        title = self.hooks["title"](ep)
+        prev = os.path.join(self.data, f"tg-preview-{ep}.mp4")
+        # bots may upload up to 50 MB: a 720p preview of the final
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", video_path, "-vf", "scale=720:-2", "-c:v",
+                        "h264_videotoolbox", "-b:v", "2500k", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", prev],
+                       timeout=600)
+        cap = ""
+        cp = os.path.join(self.root, ep, "caption.txt")
+        if os.path.isfile(cp):
+            cap = open(cp, encoding="utf-8").read()
+        self.call("sendVideo", {"chat_id": cid, "caption": f"🎬 Video ready: {title}"[:1000], "supports_streaming": "true"},
+                  files={"video": (f"{ep}.mp4", open(prev, "rb").read(), "video/mp4")}, timeout=600)
+        try:
+            os.remove(prev)
+        except OSError:
+            pass
+        if cap:
+            self.send("Caption:\n\n" + cap)
+        self.send(f"Approve “{title}”? Approving publishes it to Instagram right away.",
+                  [[{"text": "✅ Approve & publish", "callback_data": f"ap:video:{ep}"}],
+                   [{"text": "✏️ Changes", "callback_data": f"ch:video:{ep}"}]])
+        return True
+
+    # ---------- incoming ----------
+    def handle(self, up):
+        msg = up.get("message") or {}
+        cb = up.get("callback_query")
+        chat = (msg.get("chat") or (cb or {}).get("message", {}).get("chat") or {}).get("id")
+        paired = self.state.get("chat_id")
+        if msg and not paired:
+            text = (msg.get("text") or "").strip()
+            code = self.state.get("pair_code")
+            if code and re.search(rf"\b{code}\b", text):
+                with self.lock:
+                    self.state["chat_id"] = chat
+                    self.state.pop("pair_code", None)
+                    self._save()
+                self.send(f"✅ Linked to the {self.name} dashboard. Storyboards and videos waiting for you will come here.")
+                self.hooks["log"]("telegram paired")
+            return
+        if chat != paired:
+            return  # strangers are ignored
+        if cb:
+            data = cb.get("data") or ""
+            try:
+                self.call("answerCallbackQuery", {"callback_query_id": cb["id"]})
+            except Exception:
+                pass
+            m = re.fullmatch(r"(ap|ch):(script|video):(e\d{3}-[a-z0-9-]+)", data)
+            if not m:
+                return
+            kind, gate, ep = m.groups()
+            label = "storyboard" if gate == "script" else "video"
+            if kind == "ap":
+                try:
+                    self.hooks["approve"](ep, gate)
+                    self.send(f"✅ {label.capitalize()} approved: {self.hooks['title'](ep)}. " +
+                              ("Making the video now; I'll send it when it's ready." if gate == "script" else "Publishing now."))
+                except Exception as e:
+                    self.send(f"Could not approve: {e}")
+            else:
+                with self.lock:
+                    self.state["pending_note"] = {"ep": ep, "gate": gate, "at": time.time()}
+                    self._save()
+                self.send(f"✏️ What should change in the {label} of “{self.hooks['title'](ep)}”? Reply with your note "
+                          "(e.g. “scene 4: the face looks off, redo it” or “make the ending softer”).")
+            return
+        text = (msg.get("text") or "").strip()
+        pn = self.state.get("pending_note")
+        if text and pn and time.time() - pn.get("at", 0) < 86400 and not text.startswith("/"):
+            with self.lock:
+                self.state.pop("pending_note", None)
+                self._save()
+            try:
+                self.hooks["changes"](pn["ep"], pn["gate"], text)
+                self.send("👍 Got it. Claude is working on the changes; you'll get the new version here.")
+            except Exception as e:
+                self.send(f"Could not send the changes: {e}")
+        elif text == "/status":
+            self.send("Dashboard is running. " + ("Waiting on you: " + ", ".join(self.hooks["waiting"]()) if self.hooks.get("waiting") else ""))
+
+    def loop(self):
+        while True:
+            try:
+                if not self.token():
+                    time.sleep(60)
+                    continue
+                if not self.state.get("bot_username"):
+                    me = self.call("getMe")
+                    self.state["bot_username"] = me.get("username")
+                    self._save()
+                ups = self.call("getUpdates", {"timeout": 50, "offset": self.state.get("offset", 0),
+                                               "allowed_updates": ["message", "callback_query"]}, timeout=70)
+                for up in ups or []:
+                    with self.lock:
+                        self.state["offset"] = up["update_id"] + 1
+                        self._save()
+                    try:
+                        self.handle(up)
+                    except Exception as e:
+                        self.hooks["log"](f"telegram handle error: {e}")
+            except Exception as e:
+                self.hooks["log"](f"telegram poll error: {e}")
+                time.sleep(15)

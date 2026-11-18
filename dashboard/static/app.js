@@ -1,0 +1,1766 @@
+/* Reelsmith channel dashboard: single-page app (vanilla JS, no build step). */
+(function () {
+  "use strict";
+
+  // ---------- constants ----------
+  const STAGES = ["topic", "research", "script", "storyboard", "clips", "voice", "video", "review", "ready", "posted"];
+  const STAGE_LABEL = {
+    topic: "Topic", research: "Research", script: "Script", storyboard: "Storyboard", clips: "Clips", voice: "Voice", archived: "Archived",
+    video: "Video", review: "Review", ready: "Ready", posted: "Posted", rejected: "Rejected",
+  };
+  const NEEDS_LABEL = {
+    choose_style: "Choose the art style",
+    approve_script: "Approve the script",
+    approve_storyboard: "Approve the storyboard",
+    make_clips: "Make the motion clips",
+    confirm_voice: "Confirm the voice",
+    publish: "Publish",
+    review_video: "Review the video",
+    metrics_24h: "Add 24-hour numbers",
+    metrics_72h: "Add 72-hour numbers",
+    metrics_7d: "Add 7-day numbers",
+  };
+  const NEEDS_TAB = {
+    choose_style: "story", approve_script: "review", review_video: "review", approve_storyboard: "story", make_clips: "clips", confirm_voice: "build", publish: "post",
+    metrics_24h: "tracking", metrics_72h: "tracking", metrics_7d: "tracking",
+  };
+  const PURANA_TABS = [
+    ["story", "Storyboard"], ["clips", "Clips"], ["review", "Review"], ["build", "Voice & build"], ["post", "Publish"], ["tracking", "Tracking"], ["script", "Script"], ["research", "Research"],
+  ];
+  const TABS = [
+    ["review", "Review"], ["script", "Script"], ["research", "Research"],
+    ["post", "Post"], ["tracking", "Tracking"], ["build", "Build"],
+  ];
+  const REVIEW_LABEL = { pending: "Waiting for you", approved: "Approved", changes: "Changes requested", rejected: "Rejected" };
+  const JOB_LABEL = {
+    scout_fetch: "Find topics", build: "Build", check: "Check", snapshot: "Snapshots",
+    render: "Render video", postkit: "Make post kit", cleanup: "Clean up",
+    storyboard: "Make storyboard frames", frame_redo: "Redo frame", clips: "Make motion clips", clip_redo: "Redo clip",
+    voice: "Record voice", publish: "Publish to Instagram", metrics: "Pull Instagram stats",
+  };
+  const METRIC_FIELDS = ["views", "reach", "likes", "comments", "shares", "saves", "follows"];
+  const SCORE_LABEL = { story: "Story", lesser_known: "Lesser known", calendar: "Calendar", wow: "Wow", visual: "Visual", facts: "Facts", malayali: "Malayali", evergreen: "Evergreen", reach: "IG reach", hook: "Hook", fresh: "Fresh" };
+  const PILLAR_LABEL = { itihasa: "Itihasa (Mahabharata · Ramayana)", purana: "Purana", gita: "Bhagavad Gita", aithihyam: "Aithihyam (Kerala legends)", temple: "Temple legend", festival: "Festival story", fact: "Do you know", animal: "Animals & birds", culture: "Culture", history: "History", paradox: "Paradoxes & puzzles", mystery: "Unsolved mysteries", people: "People", today: "Today / trending" };
+  const FORMAT_LABEL = { short: "Short · 20–35 s", story: "Story · up to 60 s", purana: "Purana story · up to ~100 s" };
+  const PICK_PROMPT = "Research this purana story and write the storyteller script per brand/STORYTELLING-ML.md (read it first; rule zero: write directly in native Malayalam, never translate from English; match the approved reference brand/examples/e013-malikappuram-vo.txt), one vo.txt line per scene, plus storyboard/scenes.json (n, vo, en, motion, prompt, sfx) and storyboard/characters.txt, following the purana format in CLAUDE.md. Then run tools/storyboard.py to make the frames and stop for my storyboard approval.";
+  const SCORE_PROMPT = "Score topics/candidates.json into topics/shortlist.json per CLAUDE.md";
+
+  // ---------- state ----------
+  const state = {
+    episodes: [],
+    episodesKey: "",
+    route: { view: "board" },
+    detail: null,        // current episode detail
+    detailKey: "",
+    staleDetail: false,
+    chatScope: "global",
+    chat: { messages: [], running: false },
+    chatKey: "",
+    chatTimer: null,
+    drafts: loadDrafts(),
+    jobPollers: {},      // job_id -> timer
+    jobCache: {},        // job_id -> job (with log_tail)
+    episodeJobs: [],     // jobs for current episode
+  };
+
+  // ---------- helpers ----------
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  function safeUrl(u) {
+    u = String(u || "").trim();
+    if (/^(https?:|mailto:)/i.test(u) || u.startsWith("/") || u.startsWith("#")) return u;
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) return u; // relative
+    return "#";
+  }
+  function fmtDate(iso, withTime) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (isNaN(d)) return String(iso);
+    const opts = { day: "numeric", month: "short", year: "numeric" };
+    if (withTime !== false) { opts.hour = "numeric"; opts.minute = "2-digit"; }
+    return d.toLocaleString("en-IN", opts);
+  }
+  function ago(iso) {
+    if (!iso) return "";
+    const s = (Date.now() - new Date(iso).getTime()) / 1000;
+    if (isNaN(s)) return "";
+    if (s < 60) return "just now";
+    if (s < 3600) return Math.round(s / 60) + " min ago";
+    if (s < 86400) return Math.round(s / 3600) + " h ago";
+    return Math.round(s / 86400) + " d ago";
+  }
+  function pad(n) { return String(n).padStart(2, "0"); }
+  function isoLocal(d) {
+    const off = -d.getTimezoneOffset();
+    const sign = off >= 0 ? "+" : "-";
+    const a = Math.abs(off);
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" +
+      pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) +
+      sign + pad(Math.floor(a / 60)) + ":" + pad(a % 60);
+  }
+  function dtLocalValue(d) {
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+  function num(n) { return n == null || n === "" ? "–" : Number(n).toLocaleString("en-IN"); }
+  function loadDrafts() { try { return JSON.parse(localStorage.getItem("la-drafts") || "{}"); } catch (e) { return {}; } }
+  function saveDrafts() { try { localStorage.setItem("la-drafts", JSON.stringify(state.drafts)); } catch (e) { /* ignore */ } }
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } }
+  function mediaName(url) { return decodeURIComponent(String(url || "").split("/").pop()); }
+
+  // ---------- API ----------
+  async function api(method, path, body) {
+    const opts = { method, headers: {} };
+    if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
+    let res;
+    for (let attempt = 0; ; attempt++) {
+      try { res = await fetch(path, opts); break; }
+      catch (e) {
+        // one quiet retry for idempotent reads (server busy / restarting)
+        if (method === "GET" && attempt === 0) { await new Promise((r) => setTimeout(r, 700)); continue; }
+        const err = new Error("Can't reach the dashboard server. Is it still running?"); err.status = 0; throw err;
+      }
+    }
+    let data = null;
+    const text = await res.text();
+    try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+    if (!res.ok) {
+      const err = new Error((data && data.error) || ("Request failed (" + res.status + ")"));
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+  const GET = (p) => api("GET", p);
+  const POST = (p, b) => api("POST", p, b || {});
+
+  // ---------- toast ----------
+  function toast(msg, kind) {
+    const box = $("#toasts");
+    const el = document.createElement("div");
+    el.className = "toast " + (kind || "error");
+    el.innerHTML = "<span>" + esc(msg) + "</span><button type='button' aria-label='Dismiss'>✕</button>";
+    el.querySelector("button").onclick = () => el.remove();
+    box.appendChild(el);
+    setTimeout(() => el.remove(), kind === "ok" ? 3500 : 7000);
+  }
+
+  // ---------- inline confirm (never window.confirm) ----------
+  function confirmInline(btn, question, onYes, opts) {
+    opts = opts || {};
+    const wrap = document.createElement("span");
+    wrap.className = "confirm-inline" + (opts.calm ? " calm" : "");
+    wrap.innerHTML = "<span>" + esc(question) + "</span>" +
+      "<button type='button' class='btn btn-small " + (opts.calm ? "btn-gold" : "btn-red") + "'>" + esc(opts.yes || "Yes") + "</button>" +
+      "<button type='button' class='btn btn-small btn-ghost'>Cancel</button>";
+    const [yes, no] = wrap.querySelectorAll("button");
+    btn.replaceWith(wrap);
+    no.onclick = () => wrap.replaceWith(btn);
+    yes.onclick = async () => {
+      yes.disabled = no.disabled = true;
+      try { await onYes(); } finally { if (wrap.isConnected) wrap.replaceWith(btn); }
+    };
+    yes.focus();
+  }
+
+  // ---------- copy ----------
+  async function copyText(text, btn) {
+    let ok = false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); ok = true; }
+    } catch (e) { ok = false; }
+    if (!ok) {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("readonly", "");
+      ta.style.position = "fixed"; ta.style.top = "-1000px"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+      try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+      ta.remove();
+    }
+    if (btn) {
+      const old = btn.textContent;
+      btn.textContent = ok ? "Copied ✓" : "Copy failed";
+      setTimeout(() => { btn.textContent = old; }, 1600);
+    }
+    if (!ok) toast("Couldn't copy. Select the text and copy by hand.");
+  }
+
+  // ---------- markdown (escape first, then a small safe subset) ----------
+  function mdInline(src) {
+    let s = esc(src);
+    const stash = [];
+    const keep = (html) => "\u0000" + (stash.push(html) - 1) + "\u0000";
+    s = s.replace(/`([^`]+)`/g, (m, c) => keep("<code>" + c + "</code>"));
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => {
+      const url = safeUrl(u.replace(/&amp;/g, "&"));
+      return keep("<a href=\"" + esc(url) + "\" target=\"_blank\" rel=\"noopener noreferrer\">" + t + "</a>");
+    });
+    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:!?'"])/g, (m, pre, u) => {
+      const url = u.replace(/&amp;/g, "&");
+      return pre + keep("<a href=\"" + esc(url) + "\" target=\"_blank\" rel=\"noopener noreferrer\">" + u + "</a>");
+    });
+    s = s.replace(/\*\*([^*]+?)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/__([^_]+?)__/g, "<strong>$1</strong>");
+    s = s.replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\w)/g, "$1<em>$2</em>");
+    s = s.replace(/(^|[^_\w])_([^_\s][^_]*?)_(?!\w)/g, "$1<em>$2</em>");
+    s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+    s = s.replace(/\u0000(\d+)\u0000/g, (m, i) => stash[+i]);
+    return s;
+  }
+  function splitRow(line) {
+    let l = line.trim();
+    if (l.startsWith("|")) l = l.slice(1);
+    if (l.endsWith("|") && !l.endsWith("\\|")) l = l.slice(0, -1);
+    const cells = []; let cur = "";
+    for (let i = 0; i < l.length; i++) {
+      if (l[i] === "\\" && l[i + 1] === "|") { cur += "|"; i++; continue; }
+      if (l[i] === "|") { cells.push(cur.trim()); cur = ""; continue; }
+      cur += l[i];
+    }
+    cells.push(cur.trim());
+    return cells;
+  }
+  function md(src, cls) {
+    const lines = String(src || "").replace(/\r\n?/g, "\n").split("\n");
+    const out = [];
+    let i = 0;
+    const isTableSep = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l || "");
+    const listRe = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (/^\s*```/.test(line)) {
+        const buf = []; i++;
+        while (i < lines.length && !/^\s*```/.test(lines[i])) { buf.push(lines[i]); i++; }
+        i++;
+        out.push("<pre><code>" + esc(buf.join("\n")) + "</code></pre>");
+        continue;
+      }
+      if (!line.trim()) { i++; continue; }
+      let m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+      if (m) { const n = m[1].length; out.push("<h" + n + ">" + mdInline(m[2]) + "</h" + n + ">"); i++; continue; }
+      if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { out.push("<hr>"); i++; continue; }
+      if (line.includes("|") && isTableSep(lines[i + 1])) {
+        const head = splitRow(line);
+        const aligns = splitRow(lines[i + 1]).map((c) => /^:-+:$/.test(c) ? "center" : /-+:$/.test(c) ? "right" : "");
+        i += 2;
+        const rows = [];
+        while (i < lines.length && lines[i].trim() && lines[i].includes("|")) { rows.push(splitRow(lines[i])); i++; }
+        const al = (k) => aligns[k] ? " style=\"text-align:" + aligns[k] + "\"" : "";
+        let t = "<div class=\"table-wrap\"><table><thead><tr>" + head.map((c, k) => "<th" + al(k) + ">" + mdInline(c) + "</th>").join("") + "</tr></thead><tbody>";
+        rows.forEach((r) => {
+          t += "<tr>" + head.map((_, k) => "<td" + al(k) + ">" + mdInline(r[k] || "") + "</td>").join("") + "</tr>";
+        });
+        out.push(t + "</tbody></table></div>");
+        continue;
+      }
+      if (/^\s*>/.test(line)) {
+        const buf = [];
+        while (i < lines.length && /^\s*>/.test(lines[i])) { buf.push(lines[i].replace(/^\s*>\s?/, "")); i++; }
+        out.push("<blockquote>" + md(buf.join("\n")) + "</blockquote>");
+        continue;
+      }
+      if (listRe.test(line)) {
+        // nested lists by indentation
+        const stack = [];
+        let html = "";
+        while (i < lines.length && (listRe.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && stack.length))) {
+          const lm = listRe.exec(lines[i]);
+          if (!lm) { html += " " + mdInline(lines[i].trim()); i++; continue; }
+          const indent = lm[1].replace(/\t/g, "    ").length;
+          const type = /\d/.test(lm[2]) ? "ol" : "ul";
+          while (stack.length && indent < stack[stack.length - 1].indent) { html += "</li></" + stack.pop().type + ">"; }
+          const top = stack[stack.length - 1];
+          if (!top || indent > top.indent) {
+            stack.push({ indent, type });
+            html += "<" + type + ">";
+          } else {
+            html += "</li>";
+          }
+          let body = lm[3];
+          const cb = /^\[([ xX])\]\s+(.*)$/.exec(body);
+          if (cb) body = (cb[1] === " " ? "☐ " : "☑ ") + cb[2];
+          html += "<li>" + mdInline(body);
+          i++;
+        }
+        while (stack.length) html += "</li></" + stack.pop().type + ">";
+        out.push(html);
+        continue;
+      }
+      const buf = [line];
+      i++;
+      while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|\s*```|\s*>|\s*([-*_])(\s*\2){2,}\s*$)/.test(lines[i]) &&
+        !listRe.test(lines[i]) && !(lines[i].includes("|") && isTableSep(lines[i + 1]))) { buf.push(lines[i]); i++; }
+      out.push("<p>" + buf.map(mdInline).join("<br>") + "</p>");
+    }
+    return "<div class=\"md" + (cls ? " " + cls : "") + "\">" + out.join("\n") + "</div>";
+  }
+
+  // ---------- small render helpers ----------
+  function needsBadge(what) { return what ? "<span class=\"badge\">" + esc(NEEDS_LABEL[what] || what) + "</span>" : ""; }
+  function reviewChip(r) {
+    const st = (r && r.state) || "pending";
+    const cls = st === "approved" ? "green" : (st === "changes" || st === "rejected") ? "red" : "gold";
+    return "<span class=\"chip " + cls + "\">" + esc(REVIEW_LABEL[st] || st) + "</span>";
+  }
+  function jobChip(st) {
+    const cls = st === "done" ? "green" : st === "failed" ? "red" : "gold";
+    const label = st === "done" ? "Done" : st === "failed" ? "Failed" : "Running";
+    return "<span class=\"chip " + cls + "\">" + label + "</span>";
+  }
+  function setMain(html) { $("#main").innerHTML = html; }
+  function epLink(id, tab) { return "#/episode/" + encodeURIComponent(id) + (tab ? "/" + tab : ""); }
+
+  // ---------- routing ----------
+  function parseRoute() {
+    const h = (location.hash || "#/board").replace(/^#\/?/, "");
+    const parts = h.split("/").map((p) => { try { return decodeURIComponent(p); } catch (e) { return p; } });
+    if (parts[0] === "episode" && parts[1]) {
+      const tab = TABS.concat(PURANA_TABS).some((t) => t[0] === parts[2]) ? parts[2] : "review";
+      return { view: "episode", id: parts[1], tab };
+    }
+    if (["board", "topics", "tracking", "jobs"].includes(parts[0])) return { view: parts[0] };
+    return { view: "board" };
+  }
+
+  async function route() {
+    const prev = state.route;
+    state.route = parseRoute();
+    $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === state.route.view));
+    const scope = state.route.view === "episode" ? state.route.id : "global";
+    if (scope !== state.chatScope) setChatScope(scope);
+    const sameEp = prev && prev.view === "episode" && state.route.view === "episode" && prev.id === state.route.id;
+    if (!sameEp) { state.detail = null; state.detailKey = ""; }
+    state.routeError = false;
+    try {
+      switch (state.route.view) {
+        case "board": await renderBoard(); break;
+        case "topics": await renderTopics(); break;
+        case "tracking": await renderTracking(); break;
+        case "jobs": await renderJobs(); break;
+        case "episode": await renderEpisode(!sameEp); break;
+      }
+    } catch (e) {
+      state.routeError = true;
+      setMain("<div class=\"empty\">Couldn't load this page: " + esc(e.message) + " It will retry in a few seconds.</div>");
+    }
+    if (!sameEp) window.scrollTo(0, 0);
+  }
+
+  // ---------- episodes (polled) ----------
+  async function loadEpisodes() {
+    const eps = await GET("/api/episodes");
+    state.episodes = Array.isArray(eps) ? eps : [];
+    const key = JSON.stringify(state.episodes);
+    const changed = key !== state.episodesKey;
+    state.episodesKey = key;
+    const n = state.episodes.filter((e) => e.needs_you).length;
+    $("#needs-num").textContent = n;
+    $(".needs-label").textContent = n === 1 ? " needs you" : " need you";
+    $("#needs-count").classList.toggle("has", n > 0);
+    $("#needs-count").title = n ? n + " thing(s) waiting for you" : "Nothing waiting for you";
+    return changed;
+  }
+
+  function userIsBusy() {
+    const a = document.activeElement;
+    if (a && $("#main").contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+    if ($("#main .confirm-inline")) return true;
+    if ($$("#main .note-box").some((b) => !b.hidden)) return true;
+    const v = $("#main video");
+    if (v && !v.paused) return true;
+    return false;
+  }
+
+  async function pollEpisodes() {
+    let changed = false;
+    try { changed = await loadEpisodes(); } catch (e) { return; }
+    if (state.routeError) { state.route = { view: "_" }; route(); return; }
+    const v = state.route.view;
+    if (v === "board" && changed && !userIsBusy()) renderBoard(true);
+    else if (v === "tracking" && changed && !userIsBusy()) renderTracking();
+    else if (v === "episode") {
+      const ep = state.episodes.find((e) => e.id === state.route.id);
+      const d = state.detail;
+      if (ep && d && (ep.updated_at !== d._updated_at || ep.stage !== d.stage || ep.needs_what !== d.needs_what)) {
+        refreshEpisode();
+      } else if (state.staleDetail && !userIsBusy()) {
+        refreshEpisode();
+      }
+    }
+  }
+
+  // ---------- board ----------
+  async function renderBoard(fromPoll) {
+    if (!fromPoll) await loadEpisodes();
+    const eps = state.episodes;
+    const needs = eps.filter((e) => e.needs_you);
+    let html = "<div class=\"page-head\"><h1>Board</h1><div class=\"btn-row\">" +
+      "<span id=\"find-wrap\"><button class=\"btn btn-gold\" id=\"find-topics\" type=\"button\">Find topics</button></span>" +
+      "<a class=\"btn\" href=\"#/topics\">New episode from topic</a></div></div>" +
+      "<div id=\"find-status\"></div><div id=\"tg-panel\"></div>";
+    if (needs.length) {
+      html += "<section class=\"needs-strip\"><h2>Needs you</h2><div class=\"needs-list\">" +
+        needs.map((e) => "<a class=\"need-item\" href=\"" + epLink(e.id, NEEDS_TAB[e.needs_what]) + "\"><div style=\"min-width:0\"><strong>" +
+          esc(NEEDS_LABEL[e.needs_what] || "Take a look") + "</strong><span>" + esc(e.title) + "</span></div><span class=\"need-arrow\">→</span></a>").join("") +
+        "</div></section>";
+    }
+    if (!eps.length) {
+      html += "<div class=\"empty\">No episodes yet. Press <b>Find topics</b>, then pick one on the Topics page.</div>";
+    } else {
+      html += "<div class=\"board\">" + STAGES.map((st) => {
+        const list = eps.filter((e) => e.stage === st);
+        return "<section class=\"col" + (list.length ? "" : " empty-col") + "\" title=\"" + STAGE_LABEL[st] + "\"><div class=\"col-head\"><h3>" + STAGE_LABEL[st] + "</h3><span class=\"col-count\">" + list.length + "</span></div>" +
+          list.map(cardHtml).join("") + "</section>";
+      }).join("") + "</div>";
+      const arc = eps.filter((e) => e.stage === "archived");
+      if (arc.length) {
+        html += "<details class=\"rejected-list\"><summary>Archived (" + arc.length + ")</summary><div class=\"rejected-items\">" +
+          arc.map((e) => "<a class=\"need-item\" href=\"" + epLink(e.id, "tracking") + "\"><div style=\"min-width:0\"><strong>" + esc(e.id) + "</strong><span>" + esc(e.title) + "</span></div><span class=\"need-arrow\">→</span></a>").join("") +
+          "</div></details>";
+      }
+      const rej = eps.filter((e) => e.stage === "rejected");
+      if (rej.length) {
+        html += "<details class=\"rejected-list\"><summary>Rejected (" + rej.length + ")</summary><div class=\"rejected-items\">" +
+          rej.map((e) => "<a class=\"need-item\" href=\"" + epLink(e.id, "review") + "\"><div style=\"min-width:0\"><strong>" + esc(e.id) + "</strong><span>" + esc(e.title) + "</span></div><span class=\"need-arrow\">→</span></a>").join("") +
+          "</div></details>";
+      }
+    }
+    setMain(html);
+    // keep find-topics status if a scout job is running
+    const running = Object.keys(state.jobPollers).map((id) => state.jobCache[id]).find((j) => j && j.action === "scout_fetch");
+    if (running) showFindStatus(running);
+    $("#find-topics").onclick = findTopics;
+    drawTelegramPanel();
+  }
+  async function drawTelegramPanel() {
+    const el = $("#tg-panel");
+    if (!el) return;
+    let t;
+    try { t = await GET("/api/telegram/status"); } catch (e) { return; }
+    if (!t.configured) { el.innerHTML = "<div class=\"panel small muted\" style=\"margin-bottom:16px\">Telegram approvals: add <code>TELEGRAM_BOT_TOKEN</code> to .env.local and restart the dashboard.</div>"; return; }
+    if (!t.paired) {
+      el.innerHTML = "<div class=\"panel gate\" style=\"margin-bottom:16px\"><h2>Link Telegram</h2><p>Send this code to your bot" + (t.bot ? " <b>@" + esc(t.bot) + "</b>" : "") +
+        " in Telegram: <span class=\"tg-code\">" + esc(t.pair_code) + "</span></p><p class=\"small muted\">Only the chat that sends this code can approve. Refresh this page after sending.</p></div>";
+      return;
+    }
+    el.innerHTML = "<div class=\"panel small\" style=\"margin-bottom:16px\">📲 Telegram linked" + (t.bot ? " (@" + esc(t.bot) + ")" : "") +
+      ": storyboards and videos waiting for you are sent there with Approve / Changes buttons. <span id=\"tg-unpair-wrap\"><button class=\"btn btn-small btn-ghost\" type=\"button\" id=\"tg-unpair\">Unlink</button></span></div>";
+    $("#tg-unpair").onclick = (ev) => confirmInline(ev.currentTarget, "Unlink Telegram?", async () => { await POST("/api/telegram/unpair", {}); drawTelegramPanel(); }, { yes: "Unlink" });
+  }
+  function cardHtml(e) {
+    const thumb = e.thumb ? " style=\"background-image:url('" + esc(e.thumb) + "')\"" : "";
+    return "<a class=\"card" + (e.needs_you ? " needs" : "") + "\" href=\"" + epLink(e.id, e.needs_you ? NEEDS_TAB[e.needs_what] : "") + "\">" +
+      "<div class=\"card-thumb\"" + thumb + ">" + (e.thumb ? "" : "no photo yet") + "</div>" +
+      "<div class=\"card-body\"><div class=\"card-id\">" + esc(e.id) + "</div><div class=\"card-title\">" + esc(e.title) + "</div>" +
+      (e.needs_you ? needsBadge(e.needs_what) : "<span class=\"muted small\">" + esc(ago(e.updated_at)) + "</span>") +
+      "</div></a>";
+  }
+  async function findTopics() {
+    const btn = $("#find-topics");
+    btn.disabled = true;
+    try {
+      const r = await POST("/api/jobs", { action: "scout_fetch" });
+      const job = { job_id: r.job_id, action: "scout_fetch", state: "running" };
+      state.jobCache[r.job_id] = job;
+      showFindStatus(job);
+      watchJob(r.job_id, async (j) => {
+        showFindStatus(j);
+        if (j.state === "done") {
+          await sendChat("global", SCORE_PROMPT, { open: true });
+        } else if (j.state === "failed") {
+          toast("Fetching topics failed. See the Jobs page for the log.");
+        }
+      });
+    } catch (e) {
+      toast(e.message);
+      btn.disabled = false;
+    }
+  }
+  function showFindStatus(j) {
+    const el = $("#find-status");
+    if (!el) return;
+    const btn = $("#find-topics");
+    if (j.state === "running") {
+      el.innerHTML = "<div class=\"panel\" style=\"margin-bottom:16px\"><span class=\"spinner\" style=\"display:inline-block;vertical-align:middle\"></span> Fetching fresh topic candidates… then Claude will score them (watch the chat).</div>";
+      if (btn) btn.disabled = true;
+    } else if (j.state === "done") {
+      el.innerHTML = "<div class=\"panel\" style=\"margin-bottom:16px\">Candidates fetched. Claude is scoring them now; the shortlist will show on the <a href=\"#/topics\">Topics</a> page.</div>";
+      if (btn) btn.disabled = false;
+    } else {
+      el.innerHTML = "<div class=\"panel\" style=\"margin-bottom:16px;border-color:var(--red)\">Fetching topics failed. <a href=\"#/jobs\">See the log</a>.</div>";
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  // ---------- topics ----------
+  async function renderTopics() {
+    const data = await GET("/api/topics");
+    const items = (data && data.items) || [];
+    const order = { queued: 0, new: 1, picked: 2, skipped: 3 };
+    items.sort((a, b) => (order[a.status] || 0) - (order[b.status] || 0) || (a.status === "queued" ? (a.queue_rank || 99) - (b.queue_rank || 99) : 0) || ((b.scores && b.scores.total) || 0) - ((a.scores && a.scores.total) || 0));
+    let rs = null, cfg = null, sty = null;
+    try { rs = await GET("/api/runner/status"); } catch (e) { /* older server */ }
+    try { cfg = await GET("/api/settings"); sty = state.styles || (state.styles = await GET("/api/styles")); } catch (e) { /* older server */ }
+    let html = "<div class=\"page-head\"><h1>Topics</h1><div class=\"btn-row\"><a class=\"btn\" href=\"#/board\">Back to board</a></div></div>" +
+      "<p class=\"muted small\">Shortlist " + (data && data.generated_at ? "scored " + esc(fmtDate(data.generated_at)) : "not made yet") +
+      (data && data.candidates_at ? " · candidates fetched " + esc(fmtDate(data.candidates_at)) : "") + "</p>";
+    if (!items.length) {
+      html += "<div class=\"empty\">No shortlist yet. Go to the <a href=\"#/board\">Board</a> and press <b>Find topics</b>.</div>";
+      setMain(html); return;
+    }
+    if (rs) {
+      html += "<section class=\"panel gate\"><h2>Daily runner " + (rs.enabled ? "<span class=\"chip green\">on</span>" : "<span class=\"chip\">off</span>") + "</h2>" +
+        "<p class=\"small\">Every day at <b>" + esc(rs.time) + "</b> the runner takes the <b>top</b> topic below, " +
+        (rs.style && rs.style !== "ask" ? "uses the art style <b>" + esc(rs.style) + "</b>, " : "asks you to choose the art style, then ") +
+        "writes the script and makes the storyboard, and notifies you. " +
+        "Approving the storyboard makes the video; approving the video publishes it. It waits while " + esc(rs.max_open) + " storyboards are still open." +
+        (rs.last_run ? " Last run: " + esc(rs.last_run) + "." : "") + "</p>" +
+        (rs.queue.length ? "<ol class=\"queue-list\">" + rs.queue.map((q) => "<li>" + esc(q.title) + (q.post_by ? " <span class=\"chip red\">post by " + esc(q.post_by) + "</span>" : "") + "</li>").join("") + "</ol>"
+          : "<p class=\"muted small\">Queue is empty: press <b>Add to queue</b> on topics, in the order you want them made.</p>") +
+        "<div class=\"btn-row\"><span id=\"run-now-wrap\"><button class=\"btn btn-small\" type=\"button\" id=\"run-now\"" + (rs.queue.length ? "" : " disabled") + ">Start the next one now</button></span></div>" +
+        (cfg && sty ? scheduleFormHtml(rs, cfg, sty) : "") + "</section>";
+    }
+    html += "<div class=\"topics\">" + items.map(topicHtml).join("") + "</div>";
+    setMain(html);
+    $$("[data-queue]").forEach((b) => {
+      b.onclick = async () => {
+        const [op, id] = b.dataset.queue.split(":");
+        b.disabled = true;
+        try { await POST("/api/topics/queue", { id, op }); renderTopics(); } catch (e) { toast(e.message); b.disabled = false; }
+      };
+    });
+    const sf = $("#sched-save");
+    if (sf) sf.onclick = async () => {
+      sf.disabled = true;
+      try {
+        await POST("/api/settings", {
+          runner: { time: $("#sched-time").value, enabled: $("#sched-on").checked, style: $("#sched-style").value },
+          publish: { time: $("#pub-time").value, enabled: $("#pub-on").checked },
+        });
+        toast("Schedule saved.", "ok"); renderTopics();
+      } catch (e) { toast(e.message); sf.disabled = false; }
+    };
+    const rn = $("#run-now");
+    if (rn) rn.onclick = (ev) => confirmInline(ev.currentTarget, "Start the top queued topic now (script + storyboard)?", async () => {
+      try { const r = await POST("/api/runner/run", {}); toast(r.started ? "Started " + r.started + ". You'll be notified when the storyboard is ready." : "Nothing started (see runner log).", "ok"); renderTopics(); }
+      catch (e) { toast(e.message); }
+    }, { yes: "Start", calm: true });
+    $$("[data-pick]").forEach((b) => { b.onclick = () => pickTopic(b.dataset.pick, b); });
+    $$("[data-skip]").forEach((b) => { b.onclick = () => skipTopic(b.dataset.skip, b); });
+  }
+  // Schedule (founder, 18 Nov 2026): runner time + art style, and the daily Instagram post time, set from the dashboard.
+  function scheduleFormHtml(rs, cfg, sty) {
+    const pub = cfg.publish || {};
+    const opts = [["ask", "Ask me each time"]].concat((sty.styles || []).filter((s) => s.available || s.id === rs.style).map((s) => [s.id, s.label]));
+    return "<details class=\"sched\" open><summary><b>Schedule</b> <span class=\"muted small\">this computer\'s time, 24-hour</span></summary>" +
+      "<div class=\"sched-grid\">" +
+        "<label>Topic and storyboard at<input type=\"time\" id=\"sched-time\" value=\"" + esc(rs.time || "07:00") + "\"></label>" +
+        "<label>Art style<select id=\"sched-style\">" + opts.map(([v, l]) => "<option value=\"" + esc(v) + "\"" + ((rs.style || "ask") === v ? " selected" : "") + ">" + esc(l) + "</option>").join("") + "</select></label>" +
+        "<label class=\"sched-check\"><input type=\"checkbox\" id=\"sched-on\"" + (rs.enabled ? " checked" : "") + "> Daily runner on</label>" +
+        "<label>Instagram post at<input type=\"time\" id=\"pub-time\" value=\"" + esc(pub.time || "20:30") + "\"></label>" +
+        "<label class=\"sched-check\"><input type=\"checkbox\" id=\"pub-on\"" + (pub.enabled ? " checked" : "") + "> Auto-post one approved reel a day</label>" +
+      "</div><div class=\"btn-row\"><button class=\"btn btn-small btn-gold\" type=\"button\" id=\"sched-save\">Save schedule</button>" +
+      "<span class=\"muted small\">A new time applies from the next run; today's run is not repeated.</span></div></details>";
+  }
+  function topicHtml(t) {
+    const sc = t.scores || {};
+    const keys = Object.keys(sc).filter((k) => k !== "total");
+    const bars = keys.map((k) => {
+      const v = Number(sc[k] || 0);
+      const label = SCORE_LABEL[k] || k;
+      return "<span class=\"lab\">" + esc(label) + "</span><span class=\"bar\"><i style=\"width:" + Math.max(0, Math.min(100, v * 10)) + "%\"></i></span><span class=\"val\">" + esc(sc[k] == null ? "–" : sc[k]) + "</span>";
+    }).join("");
+    const srcs = (t.sources || []).map((s) => "<a href=\"" + esc(safeUrl(s.url)) + "\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"chip\">" + esc(s.name || s.url) + " ↗</a>").join("");
+    let actions;
+    if (t.status === "picked") {
+      actions = "<span class=\"chip green\">Picked</span>" + (t.episode_id ? " <a class=\"btn btn-small\" href=\"" + epLink(t.episode_id) + "\">Open " + esc(t.episode_id.slice(0, 4)) + " →</a>" : "");
+    } else if (t.status === "skipped") {
+      actions = "<span class=\"chip\">Skipped</span> <button class=\"btn btn-small btn-ghost\" type=\"button\" data-pick=\"" + esc(t.id) + "\">Pick anyway</button>";
+    } else if (t.status === "queued") {
+      actions = "<span class=\"chip gold\">#" + esc(t.queue_rank) + " in queue</span>" +
+        "<button class=\"btn btn-small\" type=\"button\" data-queue=\"up:" + esc(t.id) + "\" title=\"Move up\">↑</button>" +
+        "<button class=\"btn btn-small\" type=\"button\" data-queue=\"down:" + esc(t.id) + "\" title=\"Move down\">↓</button>" +
+        "<button class=\"btn btn-small btn-ghost\" type=\"button\" data-queue=\"remove:" + esc(t.id) + "\">Remove</button>";
+    } else {
+      actions = "<button class=\"btn btn-gold\" type=\"button\" data-queue=\"add:" + esc(t.id) + "\">Add to queue</button>" +
+        "<button class=\"btn\" type=\"button\" data-pick=\"" + esc(t.id) + "\">Make now</button>" +
+        "<button class=\"btn btn-ghost\" type=\"button\" data-skip=\"" + esc(t.id) + "\">Skip</button>";
+    }
+    return "<article class=\"panel topic" + (t.status === "skipped" ? " dim" : "") + "\">" +
+      "<div class=\"topic-top\"><h3>" + esc(t.title) + "</h3><div class=\"topic-total\" title=\"Total score\">" + esc(sc.total == null ? "–" : sc.total) + "</div></div>" +
+      ((t.pillar || t.format) ? "<div class=\"topic-tags\">" + (t.pillar ? "<span class=\"chip gold\">" + esc(PILLAR_LABEL[t.pillar] || t.pillar) + "</span>" : "") + (t.format ? " <span class=\"chip\">" + esc(FORMAT_LABEL[t.format] || t.format) + "</span>" : "") + "</div>" : "") +
+      (t.hook ? "<div class=\"topic-hook\">" + esc(t.hook) + "</div>" : "") +
+      (t.post_by ? (() => {
+        const days = Math.ceil((new Date(t.post_by + "T23:59:00+05:30") - new Date()) / 86400000);
+        const start = new Date(new Date(t.post_by + "T12:00:00+05:30").getTime() - 2 * 86400000);
+        return "<div class=\"post-by-box\"><div class=\"small\"><span class=\"chip red\">Post by " + esc(new Date(t.post_by + "T12:00:00+05:30").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })) + "</span> " +
+          (t.priority === "high" || days <= 7 ? "<span class=\"chip gold\">High priority</span> " : "") +
+          "<b>" + (days < 0 ? "date passed" : days === 0 ? "today" : days + " day" + (days === 1 ? "" : "s") + " left") + "</b>" +
+          (days > 2 ? " · start production by " + esc(start.toLocaleDateString("en-IN", { day: "numeric", month: "short" })) : "") + "</div>" +
+          (t.post_by_why ? "<p class=\"small\" style=\"margin:6px 0 0\">" + esc(t.post_by_why) + "</p>" : "") + "</div>";
+      })() : "") +
+      (t.why ? "<div class=\"topic-why\">" + esc(t.why) + "</div>" : "") +
+      (t.reach_why || t.reach_detail ? "<div class=\"topic-why small muted\"><b>IG reach:</b> " + esc(t.reach_why || "") +
+        (t.reach_detail ? " <span class=\"mono\">(" + Object.entries(t.reach_detail).map(([k, v]) => esc(k) + " " + esc(v)).join(" · ") + ")</span>" : "") +
+        (t.demand && t.demand.en_daily != null ? " <span class=\"mono\">· " + esc(t.demand.en_daily) + " wiki views/day" + (t.demand.trend ? ", trend ×" + esc(t.demand.trend) : "") + "</span>" : "") + "</div>" : "") +
+      "<div class=\"scores\">" + bars + "</div>" +
+      (srcs ? "<div class=\"sources\">" + srcs + "</div>" : "") +
+      "<div class=\"btn-row\">" + actions + "</div></article>";
+  }
+  async function pickTopic(id, btn) {
+    btn.disabled = true;
+    try {
+      const r = await POST("/api/topics/pick", { id });
+      const epId = r.episode_id;
+      if (!state.drafts[epId]) { state.drafts[epId] = PICK_PROMPT; saveDrafts(); }
+      await loadEpisodes().catch(() => {});
+      toast("Picked. New episode " + epId + " created.", "ok");
+      openChat();
+      location.hash = epLink(epId);
+    } catch (e) { toast(e.message); btn.disabled = false; }
+  }
+  async function skipTopic(id, btn) {
+    btn.disabled = true;
+    try { await POST("/api/topics/skip", { id }); renderTopics(); }
+    catch (e) { toast(e.message); btn.disabled = false; }
+  }
+
+  // ---------- episode ----------
+  async function fetchDetail(id) {
+    const d = await GET("/api/episode/" + encodeURIComponent(id));
+    const ep = state.episodes.find((e) => e.id === id);
+    d._updated_at = ep ? ep.updated_at : null;
+    return d;
+  }
+  async function renderEpisode(fresh) {
+    const id = state.route.id;
+    if (fresh || !state.detail) {
+      if (fresh) setMain("<div class=\"loading\">Loading " + esc(id) + "…</div>");
+      try {
+        state.detail = await fetchDetail(id);
+      } catch (e) {
+        if (e.status !== 404) state.routeError = true;
+        setMain("<div class=\"empty\">" + (e.status === 404 ? "No episode called <b>" + esc(id) + "</b>." : "Couldn't load " + esc(id) + ": " + esc(e.message)) +
+          " <a href=\"#/board\">Back to board</a></div>");
+        return;
+      }
+      state.detailKey = JSON.stringify(state.detail);
+      loadEpisodeJobs(id);
+    }
+    drawEpisode();
+  }
+  async function refreshEpisode() {
+    if (state.route.view !== "episode") return;
+    try {
+      const d = await fetchDetail(state.route.id);
+      const key = JSON.stringify(d);
+      if (key === state.detailKey) { state.detail = d; state.staleDetail = false; return; }
+      if (userIsBusy()) { state.staleDetail = true; return; }
+      state.detail = d; state.detailKey = key; state.staleDetail = false;
+      drawEpisode();
+    } catch (e) { /* keep showing what we have */ }
+  }
+  async function afterStatusChange(msg) {
+    if (msg) toast(msg, "ok");
+    try { await loadEpisodes(); } catch (e) { /* ignore */ }
+    try {
+      state.detail = await fetchDetail(state.route.id);
+      state.detailKey = JSON.stringify(state.detail);
+    } catch (e) { toast(e.message); }
+    drawEpisode();
+  }
+  async function loadEpisodeJobs(id) {
+    try {
+      const jobs = await GET("/api/jobs");
+      state.episodeJobs = (jobs || []).filter((j) => j.episode === id);
+      state.episodeJobs.forEach((j) => { if (j.state === "running" && !state.jobPollers[j.job_id]) watchJob(j.job_id); });
+      if (state.route.view === "episode" && state.route.id === id && ["build", "post", "story", "clips"].includes(state.route.tab)) drawTab();
+    } catch (e) { /* ignore */ }
+  }
+
+  function drawEpisode() {
+    const d = state.detail;
+    if (!d) return;
+    const si = d.stage_index != null ? d.stage_index : STAGES.indexOf(d.stage);
+    const steps = STAGES.map((s, k) => "<div class=\"step " + (k < si ? "done" : k === si ? "current" : "") + "\"><span class=\"dot\"></span><span class=\"lbl\">" + STAGE_LABEL[s] + "</span></div>").join("");
+    const tabs = (d.purana ? PURANA_TABS : TABS).map(([k, label]) => "<a href=\"" + epLink(d.id, k) + "\" class=\"" + (state.route.tab === k ? "active" : "") + "\">" + label + "</a>").join("");
+    setMain("<div class=\"ep-head\"><div class=\"crumbs\"><a href=\"#/board\">Board</a> / " + esc(d.id) + "</div>" +
+      "<div class=\"ep-head-top\"><h1>" + esc(d.title) + "</h1>" + needsBadge(d.needs_what) + "</div>" +
+      "<div class=\"progress\">" + steps + "</div><div class=\"stage-text\">" + (d.stage === "rejected" ? "<b class=\"red-text\">Rejected</b> · off the board, files kept" : "Stage " + (si + 1) + " of " + STAGES.length + ": <b>" + esc(STAGE_LABEL[d.stage] || d.stage) + "</b>") + "</div></div>" +
+      "<nav class=\"tabs\">" + tabs + "</nav><div id=\"tab\"></div>");
+    drawTab();
+  }
+  function drawTab() {
+    const el = $("#tab");
+    if (!el || !state.detail) return;
+    const d = state.detail;
+    const map = { review: tabReview, script: tabScript, research: tabResearch, post: d.purana ? tabPublish : tabPost, tracking: tabTracking, build: tabBuild, story: tabStory, clips: tabClips };
+    const fn = map[state.route.tab] || (d.purana ? tabStory : tabReview);
+    fn(el, state.detail);
+  }
+
+  // --- Purana: storyboard, clips, publish
+  function runningJob() { return state.episodeJobs.find((j) => (state.jobCache[j.job_id] || j).state === "running"); }
+  function runningBanner() {
+    const r = runningJob();
+    return r ? "<div class=\"panel\"><span class=\"spinner\" style=\"display:inline-block;vertical-align:middle\"></span> <b>" + esc(JOB_LABEL[r.action] || r.action) + "</b> is running… " + jobBox(r) + "</div>" : "";
+  }
+  function bindLogs(el) {
+    $$("[data-job-log]", el).forEach((pre) => { const id = pre.dataset.jobLog; if (!(state.jobCache[id] && state.jobCache[id].log_tail != null)) fetchJob(id); });
+  }
+  function sceneRedoHtml(kind, n) {
+    return "<div class=\"redo\" id=\"redo-" + kind + "-" + n + "\" hidden><textarea rows=\"2\" placeholder=\"What should change? (optional)\"></textarea>" +
+      "<div class=\"btn-row\"><button class=\"btn btn-small btn-gold\" type=\"button\" data-redo-go=\"" + kind + ":" + n + "\">Redo</button><button class=\"btn btn-small btn-ghost\" type=\"button\" data-redo-cancel=\"" + kind + ":" + n + "\">Cancel</button></div></div>";
+  }
+  function bindRedo(el, d) {
+    const busy = !!runningJob();
+    $$("[data-redo]", el).forEach((b) => {
+      b.disabled = busy;
+      b.onclick = () => { const box = $("#redo-" + b.dataset.redo.replace(":", "-"), el); box.hidden = false; $("textarea", box).focus(); };
+    });
+    $$("[data-redo-cancel]", el).forEach((b) => { b.onclick = () => { $("#redo-" + b.dataset.redoCancel.replace(":", "-"), el).hidden = true; }; });
+    $$("[data-redo-go]", el).forEach((b) => {
+      b.onclick = () => {
+        const [kind, n] = b.dataset.redoGo.split(":");
+        const note = $("#redo-" + kind + "-" + n + " textarea", el).value.trim();
+        startJob(kind === "frame" ? "frame_redo" : "clip_redo", d.id, { scene: parseInt(n, 10), note }, b);
+      };
+    });
+  }
+  // Art style picker (founder, 18 Nov 2026): chosen before the storyboard is made; styles come from tools/art_style.py.
+  function chName() { const c = state.channel || {}; return c.handle || c.name || "Instagram"; }
+  function stylePanelHtml(d, sb) {
+    if (!state.styles) {
+      if (!state.stylesLoading) {
+        state.stylesLoading = true;
+        GET("/api/styles").then((r) => { state.styles = r; }).catch(() => { state.styles = { styles: [], default: "storybook" }; })
+          .then(() => { state.stylesLoading = false; if (state.route.view === "episode" && state.route.tab === "story") drawTab(); });
+      }
+      return "";
+    }
+    const all = state.styles.styles || [];
+    const cur = d.style || null;
+    const list = all.filter((x) => x.available || x.id === cur);
+    const hidden = all.length - list.length;
+    if (!list.length) return "";
+    const hasFrames = (sb.scenes || []).some((s) => s.image);
+    const waiting = d.needs_what === "choose_style";
+    const label = (id) => { const it = list.find((x) => x.id === id); return it ? it.label : id; };
+    if (hasFrames && !waiting) {
+      const swap = cur === "flat" ? "flat-coded" : cur === "flat-coded" ? "flat" : null;
+      return "<div class=\"panel style-line\"><span>Art style: <b>" + esc(label(cur || state.styles.default)) + "</b></span>" +
+        (swap && !d.clips_done_flag ? "<button class=\"btn btn-small btn-ghost\" type=\"button\" data-style-pick=\"" + swap + "\">Switch to " + esc(label(swap)) + "</button>" : "") + "</div>";
+    }
+    return "<section class=\"panel" + (waiting ? " gate" : "") + "\"><h2>" + (waiting ? "Choose the art style" : "Art style") + "</h2>" +
+      "<p class=\"small\">" + (waiting ? "The runner picked this topic. Choose a style and the script and storyboard start right away."
+        : "Applies when the storyboard is made. " + (cur ? "Chosen: <b>" + esc(label(cur)) + "</b>." : "Nothing chosen yet (default: " + esc(label(state.styles.default)) + ").")) + "</p>" +
+      "<div class=\"style-grid\">" + list.map((it) =>
+        "<div class=\"style-card" + (cur === it.id ? " on" : "") + "\">" +
+          (it.sample_video ? "<video muted loop playsinline preload=\"none\" poster=\"" + esc(it.sample || "") + "\" src=\"" + esc(it.sample_video) + "\" data-style-video></video>"
+            : it.sample ? "<img loading=\"lazy\" alt=\"\" src=\"" + esc(it.sample) + "\">" : "<div class=\"style-noimg\"></div>") +
+          "<h3>" + esc(it.label) + "</h3><p class=\"small\">" + esc(it.about) + "</p>" +
+          "<p class=\"small muted\">" + esc(it.cost) + " per episode</p>" +
+          "<button class=\"btn btn-small" + (cur === it.id && !waiting ? "" : " btn-gold") + "\" type=\"button\" data-style-pick=\"" + esc(it.id) + "\"" + (cur === it.id && !waiting ? " disabled" : "") + ">" +
+            (cur === it.id && !waiting ? "Chosen" : waiting ? "Use and start" : "Use this style") + "</button></div>").join("") +
+      "</div>" + (hidden ? "<p class=\"small muted\" style=\"margin-top:12px\">" + hidden + " more style" + (hidden === 1 ? "" : "s") + " need Moda (image frames and AI clips). Install the Moda CLI and log in to see them; see SETUP.md.</p>" : "") + "</section>";
+  }
+  function bindStyle(el, d) {
+    $$("[data-style-video]", el).forEach((v) => {
+      v.onmouseenter = () => { v.play().catch(() => {}); };
+      v.onmouseleave = () => { v.pause(); };
+    });
+    $$("[data-style-pick]", el).forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true;
+        try {
+          const r = await POST("/api/episode/" + encodeURIComponent(d.id) + "/style", { style: b.dataset.stylePick });
+          toast(r.started ? "Style set. Script and storyboard started; you'll be notified." : "Art style set.", "ok");
+          renderEpisode(true);
+        } catch (e) { toast(e.message); b.disabled = false; }
+      };
+    });
+  }
+  function tabStory(el, d) {
+    const sb = d.storyboard || { scenes: [] };
+    const st = d.status || {};
+    const approved = st.script_review && st.script_review.state === "approved";
+    const missing = sb.scenes.filter((s) => !s.image).length;
+    let html = runningBanner();
+    html += stylePanelHtml(d, sb);
+    html += gateHtml("script", "Storyboard", st.script_review,
+      "Read the frames and the narration below. Approving makes the video. Redo any frame first if it is wrong.", !approved && d.frames_done);
+    if (d.needs_what === "approve_storyboard") html += "<div class=\"btn-row\" style=\"margin:-6px 0 14px\"><button class=\"btn btn-small\" type=\"button\" data-tg-send>📲 Send to Telegram</button></div>";
+    if (!sb.scenes.length) {
+      html += "<div class=\"panel\"><p class=\"muted\">" + (d.needs_what === "choose_style" ? "No storyboard yet: it starts when you choose the art style above."
+        : "No storyboard yet. Ask Claude in the chat to research the topic and write the script and scene list (storyboard/scenes.json).") + "</p></div>";
+    } else if (missing) {
+      html += "<div class=\"panel\"><p>" + missing + " frame(s) not made yet (~" + (missing * d.costs.frame_moda) + " Moda credits).</p><div class=\"btn-row\"><button class=\"btn btn-gold\" type=\"button\" id=\"make-frames\">Make frames</button></div></div>";
+    }
+    if (sb.characters) html += "<details class=\"panel\"><summary><b>Character sheet</b> (keeps faces the same in every frame)</summary><img class=\"char-sheet\" src=\"" + esc(sb.characters) + "\" alt=\"Character sheet\"></details>";
+    html += "<div class=\"sb-grid\">" + sb.scenes.map((s) =>
+      "<article class=\"sb-card\">" + (s.thumb || s.image ? "<a href=\"" + esc(s.image || s.thumb) + "\" target=\"_blank\" rel=\"noopener\"><img src=\"" + esc(s.thumb || s.image) + "\" alt=\"Scene " + s.n + "\" loading=\"lazy\"></a>" : "<div class=\"sb-empty\">no frame yet</div>") +
+      "<div class=\"sb-meta\"><div class=\"sb-num\">Scene " + s.n + (s.t ? " <span>" + esc(s.t) + "</span>" : "") + "</div>" +
+      "<p class=\"sb-ml\">" + esc(s.vo || "") + "</p><p class=\"sb-en\">" + esc(s.en || "") + "</p>" +
+      (s.motion ? "<p class=\"sb-mo\"><b>Motion:</b> " + esc(s.motion) + "</p>" : "") +
+      (s.notes && s.notes.length ? "<p class=\"sb-mo\"><b>Your notes:</b> " + esc(s.notes.join(" · ")) + "</p>" : "") +
+      "<div class=\"btn-row\"><button class=\"btn btn-small\" type=\"button\" data-redo=\"frame:" + s.n + "\">Redo frame (~" + d.costs.frame_moda + ")</button></div>" + sceneRedoHtml("frame", s.n) +
+      "</div></article>").join("") + "</div>";
+    el.innerHTML = html;
+    bindGate(el);
+    bindTgSend(el, d);
+    bindRedo(el, d);
+    bindLogs(el);
+    bindStyle(el, d);
+    const mf = $("#make-frames", el);
+    if (mf) mf.onclick = () => startJob("storyboard", d.id, null, mf);
+  }
+  function tabClips(el, d) {
+    const sb = d.storyboard || { scenes: [] };
+    const st = d.status || {};
+    const approved = st.script_review && st.script_review.state === "approved";
+    const missing = sb.scenes.filter((s) => !s.clip).length;
+    let html = runningBanner();
+    if (!approved) html += "<div class=\"panel\"><p>Approve the storyboard first (<a href=\"" + epLink(d.id, "story") + "\">Storyboard</a> tab). Clips cost Moda credits, so they wait for your OK.</p></div>";
+    else if (missing) html += "<div class=\"panel gate\"><h2>Motion clips</h2><p>" + missing + " clip(s) to make, one at a time (~" + (missing * d.costs.clip_moda) + " Moda credits, about " + Math.ceil(missing * 2) + " min).</p>" +
+      "<div class=\"btn-row\"><span id=\"mk-clips-wrap\"><button class=\"btn btn-gold\" type=\"button\" id=\"make-clips\">Make " + missing + " clips</button></span></div></div>";
+    else html += "<div class=\"panel\"><p>All " + sb.scenes.length + " clips are ready. Redo any that look wrong, then record the voice on the <a href=\"" + epLink(d.id, "build") + "\">Voice &amp; build</a> tab.</p></div>";
+    html += "<div class=\"sb-grid\">" + sb.scenes.map((s) =>
+      "<article class=\"sb-card\">" + (s.clip ? "<video src=\"" + esc(s.clip) + "\" muted loop playsinline controls preload=\"metadata\" poster=\"" + esc(s.thumb || "") + "\"></video>" : (s.thumb ? "<img src=\"" + esc(s.thumb) + "\" alt=\"\" class=\"dim\">" : "<div class=\"sb-empty\">no frame</div>")) +
+      "<div class=\"sb-meta\"><div class=\"sb-num\">Scene " + s.n + "</div><p class=\"sb-en\">" + esc(s.en || "") + "</p>" +
+      ((s.sfx || []).length ? "<div class=\"sfx-list\">" + s.sfx.map((x) => "<div class=\"sfx-row\"><span class=\"small\">🔊 " + esc(x.label) + "</span>" +
+        (x.url ? "<audio controls preload=\"none\" src=\"" + esc(x.url) + "\"></audio>" + (x.source ? "<span class=\"muted tiny\">" + esc(x.source.split(" http")[0]) + "</span>" : "") : "<span class=\"muted small\"> not found / not fetched yet</span>") + "</div>").join("") + "</div>" : "") +
+      (s.clip && approved ? "<div class=\"btn-row\"><button class=\"btn btn-small\" type=\"button\" data-redo=\"clip:" + s.n + "\">Redo clip (~" + d.costs.clip_moda + ")</button></div>" + sceneRedoHtml("clip", s.n) : (s.clip ? "" : "<p class=\"muted small\">not made yet</p>")) +
+      "</div></article>").join("") + "</div>";
+    el.innerHTML = html;
+    bindRedo(el, d);
+    bindLogs(el);
+    $$("video", el).forEach((v) => { v.onmouseenter = () => v.play().catch(() => {}); v.onmouseleave = () => v.pause(); });
+    const mc = $("#make-clips", el);
+    if (mc) mc.onclick = (ev) => confirmInline(ev.currentTarget, "Spend about " + (missing * d.costs.clip_moda) + " Moda credits on " + missing + " clips?", () => startJob("clips", d.id, null, mc), { yes: "Make clips", calm: true });
+  }
+  function tabPublish(el, d) {
+    const st = d.status || {};
+    const f = d.files || {};
+    const approved = st.video_review && st.video_review.state === "approved";
+    let html = runningBanner();
+    if (st.posted_at) {
+      html += "<section class=\"panel gate\"><h2>Published ✓</h2><p>Posted " + esc(fmtDate(st.posted_at)) + (st.ig_url ? ": <a href=\"" + esc(st.ig_url) + "\" target=\"_blank\" rel=\"noopener\">" + esc(st.ig_url) + "</a>" : "") + "</p>" +
+        "<p class=\"small muted\">Pin the sources comment in the Instagram app. Stats sync every 6 hours (Tracking tab).</p>" +
+        "<div class=\"btn-row\"><span id=\"unmark-wrap\"><button class=\"btn btn-small btn-ghost\" type=\"button\" id=\"unmark-posted\">Unmark as posted</button></span></div></section>";
+    } else {
+      html += "<section class=\"panel gate\"><h2>Publish to " + esc(chName()) + "</h2>" +
+        (approved ? "<p>Posts the approved video with the caption below, then adds the first comment. Nothing posts without this click.</p>" : "<p class=\"muted\">Approve the video on the <a href=\"" + epLink(d.id, "review") + "\">Review</a> tab first.</p>") +
+        "<p class=\"small\"><b>AI label:</b> this reel uses AI-made art. The API cannot set Instagram's “AI info” label, so after it posts, open the reel in the app (… → Edit → AI label) and switch it on.</p>" +
+        (!f.caption_txt ? "<p class=\"red-text small\">caption.txt is missing: ask Claude to write the caption first.</p>" : "") +
+        "<div class=\"btn-row\"><span id=\"pub-wrap\"><button class=\"btn btn-gold\" type=\"button\" id=\"publish-now\"" + (approved && f.caption_txt && !runningJob() ? "" : " disabled") + ">Publish now</button></span></div></section>" +
+        "<section class=\"panel\"><h2>Posted it yourself?</h2><p class=\"small muted\">If you published this reel from the Instagram app, mark it here so it moves to Posted and its stats start syncing. Paste the reel link if you have it (otherwise the stats sync finds the reel by its caption).</p>" +
+        "<div class=\"inline-input\"><input type=\"url\" id=\"manual-ig\" placeholder=\"https://www.instagram.com/reel/…\" autocomplete=\"off\"><span id=\"mark-wrap\"><button class=\"btn\" type=\"button\" id=\"mark-posted\">Mark as posted</button></span></div></section>";
+    }
+    html += "<div class=\"player-wrap\"><div>" + (d.final_video ? "<div class=\"player\"><video controls preload=\"metadata\" playsinline src=\"" + esc(d.final_video) + "\"></video></div>" : "<div class=\"panel muted\">No video yet.</div>") + "</div>" +
+      "<div><section class=\"panel\"><h2>Caption</h2><pre class=\"pre-wrap\">" + esc(f.caption_txt || "(not written yet)") + "</pre></section>" +
+      "<section class=\"panel\"><h2>First comment (sources)</h2><pre class=\"pre-wrap\">" + esc(f.first_comment_txt || "(not written yet)") + "</pre></section></div></div>";
+    const last = latestJob("publish");
+    if (last) html += "<section class=\"panel\"><h2>Last publish attempt</h2>" + jobBox(last) + "</section>";
+    el.innerHTML = html;
+    bindLogs(el);
+    const mp = $("#mark-posted", el);
+    if (mp) mp.onclick = async () => {
+      const ig = ($("#manual-ig", el).value || "").trim();
+      if (ig && !/^https:\/\/(www\.)?instagram\.com\//.test(ig)) { toast("That doesn't look like an Instagram link."); return; }
+      mp.disabled = true;
+      try {
+        await POST("/api/episode/" + encodeURIComponent(d.id) + "/posted", { posted_at: isoLocal(new Date()), ig_url: ig || null });
+        await afterStatusChange("Marked as posted.");
+        startJob("metrics", null, null, null);
+      } catch (e) { toast(e.message); mp.disabled = false; }
+    };
+    const um = $("#unmark-posted", el);
+    if (um) um.onclick = (ev) => confirmInline(ev.currentTarget, "Unmark this reel as posted?", async () => {
+      try { await POST("/api/episode/" + encodeURIComponent(d.id) + "/posted", { posted_at: null }); await afterStatusChange("Unmarked."); }
+      catch (e) { toast(e.message); }
+    }, { yes: "Unmark" });
+    const pb = $("#publish-now", el);
+    if (pb) pb.onclick = (ev) => confirmInline(ev.currentTarget, "Publish this reel to " + chName() + " now? It goes live immediately.", () => startJob("publish", d.id, { confirm: true }, pb), { yes: "Publish" });
+  }
+  function bindTgSend(el, d) {
+    $$("[data-tg-send]", el).forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true;
+        try { await POST("/api/telegram/resend", { episode: d.id }); toast("Sent to Telegram (videos take a minute to upload).", "ok"); }
+        catch (e) { toast(e.message); b.disabled = false; }
+      };
+    });
+  }
+  function bindGate(el) {
+    $$("[data-approve]", el).forEach((b) => { b.onclick = () => submitReview(b.dataset.approve, "approved", "", b); });
+    $$("[data-changes]", el).forEach((b) => { b.onclick = () => { const box = $("#note-" + b.dataset.changes); box.hidden = false; $("textarea", box).focus(); }; });
+    $$("[data-note-cancel]", el).forEach((b) => { b.onclick = () => { $("#note-" + b.dataset.noteCancel).hidden = true; }; });
+    $$("[data-note-send]", el).forEach((b) => {
+      b.onclick = () => {
+        const gate = b.dataset.noteSend;
+        const note = $("#note-" + gate + " textarea").value.trim();
+        if (!note) { toast("Write what should change first."); return; }
+        submitReview(gate, "changes", note, b);
+      };
+    });
+    $$("[data-reject]", el).forEach((b) => {
+      b.onclick = (ev) => confirmInline(ev.currentTarget, "Reject this episode? It leaves the board. Files are kept.", () => submitReview(b.dataset.reject, "rejected", "", b), { yes: "Reject" });
+    });
+  }
+
+  // --- Review tab
+  function tabReview(el, d) {
+    const st = d.status || {};
+    const finalName = d.final_video ? mediaName(d.final_video) : null;
+    const scriptExists = !!(d.files && d.files.script_md);
+    const scriptGate = !d.purana && (d.stage === "script" || (scriptExists && (!st.script_review || st.script_review.state !== "approved") && d.stage_index <= 2));
+    let html = "";
+    if (d.stage === "rejected") {
+      const rj = st.rejected || {};
+      html += "<section class=\"panel gate rejected-banner\"><h2>Rejected</h2><p class=\"small\">" + esc((rj.gate === "video" ? "Video" : "Script") + " rejected " + fmtDate(rj.at)) +
+        (rj.note ? ": " + esc(rj.note) : "") + "</p><p class=\"muted small\">The episode is off the board and its topic is marked skipped. Nothing was deleted.</p>" +
+        "<div class=\"btn-row\"><button class=\"btn\" type=\"button\" id=\"restore-ep\">Restore episode</button></div></section>";
+      el.innerHTML = html + historyHtml(st.history);
+      $("#restore-ep", el).onclick = async (ev) => {
+        ev.currentTarget.disabled = true;
+        try { await POST("/api/episode/" + encodeURIComponent(d.id) + "/restore", {}); await afterStatusChange("Episode restored."); }
+        catch (e) { toast(e.message); ev.currentTarget.disabled = false; }
+      };
+      return;
+    }
+    if (scriptGate) {
+      html += gateHtml("script", "Script", st.script_review,
+        "Read the script on the <a href=\"" + epLink(d.id, "script") + "\">Script</a> tab and the facts on the <a href=\"" + epLink(d.id, "research") + "\">Research</a> tab. Approving lets Claude record the voice.", true);
+    }
+    const videos = d.videos || [];
+    if (d.purana) html += audioPanelHtml(d, true);
+    if (videos.length) {
+      const opts = videos.slice().sort((a, b) => String(b.mtime).localeCompare(String(a.mtime))).map((v) =>
+        "<option value=\"" + esc(v.name) + "\"" + (v.name === finalName ? " selected" : "") + ">" + esc(v.name) + (v.name === finalName ? " (final)" : "") + " · " + esc(v.size_mb) + " MB</option>").join("");
+      const cur = finalName || videos[0].name;
+      const curV = videos.find((v) => v.name === cur) || videos[0];
+      html += "<div class=\"player-wrap gate\"><div><div class=\"player\"><video id=\"player\" controls preload=\"metadata\" playsinline src=\"" + esc(curV.url) + "\"></video></div>" +
+        "<div class=\"field\" style=\"margin-top:10px\"><label for=\"video-pick\">Render</label><select id=\"video-pick\">" + opts + "</select></div>" +
+        "<div class=\"btn-row\"><span id=\"use-final-wrap\"><button class=\"btn btn-small\" id=\"use-final\" type=\"button\" hidden>Use as final</button></span>" +
+        "<a class=\"btn btn-small btn-ghost\" id=\"video-open\" href=\"" + esc(curV.url) + "\" target=\"_blank\" rel=\"noopener\">Open in new tab ↗</a><button class=\"btn btn-small\" type=\"button\" id=\"video-share\">Share…</button></div></div>" +
+        "<div>" + (d.needs_what === "review_video" ? "<div class=\"btn-row\"><button class=\"btn btn-small\" type=\"button\" data-tg-send>📲 Send to Telegram</button></div>" : "") + gateHtml("video", "Video", st.video_review,
+          d.stage_index < STAGES.indexOf("video") ? "No render reviewed yet." : "Watch the final render with sound. " + (d.purana ? "Approving unlocks Publish." : "Approving lets you make the post kit."), d.stage === "review" || d.stage_index >= STAGES.indexOf("video")) +
+        historyHtml(st.history) + "</div></div>";
+    } else {
+      html += "<div class=\"panel gate\"><h2>Video</h2><p class=\"muted\">No video rendered yet." +
+        (d.stage_index >= STAGES.indexOf("voice") ? " Use the <a href=\"" + epLink(d.id, "build") + "\">Build</a> tab or ask Claude in the chat." : " It comes after the script is approved and the voice is recorded.") + "</p></div>";
+      if (!scriptGate && st.history && st.history.length) html += "<div class=\"panel\">" + historyHtml(st.history) + "</div>";
+    }
+    el.innerHTML = html;
+
+    $$("[data-approve]", el).forEach((b) => { b.onclick = () => submitReview(b.dataset.approve, "approved", "", b); });
+    $$("[data-changes]", el).forEach((b) => {
+      b.onclick = () => { const box = $("#note-" + b.dataset.changes); box.hidden = false; $("textarea", box).focus(); };
+    });
+    $$("[data-reject]", el).forEach((b) => {
+      b.onclick = (ev) => {
+        const gate = b.dataset.reject;
+        const box = $("#note-" + gate + " textarea");
+        const reason = box ? box.value.trim() : "";
+        confirmInline(ev.currentTarget, "Reject this " + gate + "? The episode leaves the board and its topic is skipped. Files are kept and you can restore it.",
+          () => submitReview(gate, "rejected", reason, b), { yes: "Reject" });
+      };
+    });
+    $$("[data-note-cancel]", el).forEach((b) => { b.onclick = () => { $("#note-" + b.dataset.noteCancel).hidden = true; }; });
+    $$("[data-note-send]", el).forEach((b) => {
+      b.onclick = () => {
+        const gate = b.dataset.noteSend;
+        const note = $("#note-" + gate + " textarea").value.trim();
+        if (!note) { toast("Write what should change first."); return; }
+        submitReview(gate, "changes", note, b);
+      };
+    });
+    bindTgSend(el, d);
+    const vs = $("#video-share", el);
+    if (vs) vs.onclick = () => shareToPhone(d.id, "kit", vs);
+    const pick = $("#video-pick", el);
+    if (pick) {
+      const sync = () => {
+        const v = videos.find((x) => x.name === pick.value);
+        const player = $("#player");
+        if (v && player.getAttribute("src") !== v.url) { player.setAttribute("src", v.url); player.load(); }
+        if (v) $("#video-open").href = v.url;
+        $("#use-final").hidden = !v || v.name === finalName;
+      };
+      pick.onchange = sync;
+      sync();
+      $("#use-final").onclick = async (ev) => {
+        const name = pick.value;
+        const doIt = async () => {
+          try { await POST("/api/episode/" + encodeURIComponent(d.id) + "/final", { final_video: name }); await afterStatusChange(name + " is now the final video."); }
+          catch (e) { toast(e.message); }
+        };
+        if (st.video_review && st.video_review.state === "approved") {
+          confirmInline(ev.currentTarget, "The current final is approved. Switch anyway?", doIt, { yes: "Switch" });
+        } else doIt();
+      };
+    }
+  }
+  function gateHtml(gate, label, review, help, active) {
+    const r = review || { state: "pending" };
+    const note = r.note ? "<p class=\"small\"><span class=\"muted\">Last note:</span> " + esc(r.note) + "</p>" : "";
+    return "<section class=\"panel gate\"><h2>" + label + " review</h2>" +
+      "<div class=\"review-state\">" + reviewChip(r) + (r.at ? "<span class=\"muted small\">" + esc(fmtDate(r.at)) + "</span>" : "") + "</div>" +
+      note + "<p class=\"muted small\">" + help + "</p>" +
+      (active ? "<div class=\"btn-row\"><button class=\"btn btn-green\" type=\"button\" data-approve=\"" + gate + "\">" +
+        (r.state === "approved" ? "Approve again" : "Approve " + label.toLowerCase()) + "</button>" +
+        "<button class=\"btn btn-red\" type=\"button\" data-changes=\"" + gate + "\">Request changes</button>" +
+        "<button class=\"btn btn-ghost btn-reject\" type=\"button\" data-reject=\"" + gate + "\">Reject</button></div>" +
+        "<div class=\"note-box\" id=\"note-" + gate + "\" hidden><label for=\"note-text-" + gate + "\">What should change? This goes to Claude in the chat.</label>" +
+        "<textarea id=\"note-text-" + gate + "\" placeholder=\"e.g. Scene 4 is too long; cut the jail line.\"></textarea>" +
+        "<div class=\"btn-row\" style=\"margin-top:8px\"><button class=\"btn btn-gold\" type=\"button\" data-note-send=\"" + gate + "\">Send changes</button>" +
+        "<button class=\"btn btn-ghost\" type=\"button\" data-note-cancel=\"" + gate + "\">Cancel</button></div></div>" : "") +
+      "</section>";
+  }
+  function historyHtml(h) {
+    if (!h || !h.length) return "";
+    const items = h.slice().reverse().slice(0, 12).map((x) => "<li><time>" + esc(fmtDate(x.at)) + "</time><span>" + esc(String(x.event || "").replace(/_/g, " ").replace(":", ": ")) + "</span>" +
+      (x.note ? "<span class=\"muted\">" + esc(x.note) + "</span>" : "") + "</li>").join("");
+    return "<section class=\"panel\"><h3>History</h3><ul class=\"history\">" + items + "</ul></section>";
+  }
+  async function submitReview(gate, st, note, btn) {
+    btn.disabled = true;
+    const id = state.route.id;
+    try {
+      await POST("/api/episode/" + encodeURIComponent(id) + "/review", { gate, state: st, note });
+    } catch (e) { toast(e.message); btn.disabled = false; return; }
+    if (st === "changes") {
+      const msg = "Changes requested on " + gate + ": " + note;
+      const sent = await sendChat(id, msg, { open: true, quiet: true });
+      if (!sent) {
+        state.drafts[id] = msg; saveDrafts();
+        if (state.chatScope === id) $("#chat-input").value = msg;
+        toast("Review saved. Claude is busy, so your note is waiting in the chat box; send it when Claude finishes.", "ok");
+      }
+      await afterStatusChange(sent ? "Changes requested. Claude is on it." : null);
+    } else if (st === "rejected") {
+      await afterStatusChange("Rejected. The episode is off the board (files kept).");
+    } else {
+      await afterStatusChange((gate === "script" ? "Script" : "Video") + " approved.");
+    }
+  }
+
+  // --- Script tab
+  function tabScript(el, d) {
+    const f = d.files || {};
+    let html = "";
+    if (!f.script_md) html += "<div class=\"empty\">No script yet. Ask Claude in the chat to research and write it.</div>";
+    else html += "<section class=\"panel\">" + md(f.script_md, "md-script") + "</section>";
+    if (f.vo_txt || f.cta_txt) {
+      html += "<div class=\"grid-2\" style=\"margin-top:16px\">";
+      if (f.vo_txt) html += textPanel("Voice script (vo.txt)", f.vo_txt, "vo", "ml vo-text");
+      if (f.cta_txt) html += textPanel("Closing question (cta.txt)", f.cta_txt, "cta", "ml vo-text");
+      html += "</div>";
+    }
+    el.innerHTML = html;
+    bindCopy(el, { vo: f.vo_txt, cta: f.cta_txt });
+  }
+  function textPanel(title, text, key, cls) {
+    return "<section class=\"panel\"><div class=\"box-head\"><h3>" + esc(title) + "</h3>" +
+      "<button class=\"btn btn-small\" type=\"button\" data-copy=\"" + key + "\">Copy</button></div>" +
+      "<div class=\"textbox " + (cls || "") + "\">" + esc(text) + "</div></section>";
+  }
+  function bindCopy(el, map) {
+    $$("[data-copy]", el).forEach((b) => { b.onclick = () => copyText(map[b.dataset.copy] || "", b); });
+  }
+
+  // --- Research tab
+  function tabResearch(el, d) {
+    const f = d.files || {};
+    let html = "";
+    let topic = null;
+    try { topic = f.topic_json ? JSON.parse(f.topic_json) : null; } catch (e) { topic = null; }
+    if (topic && !f.research_md) {
+      html += "<section class=\"panel\"><h2>Topic</h2><dl class=\"kv\"><dt>Title</dt><dd>" + esc(topic.title) + "</dd>" +
+        (topic.hook ? "<dt>Hook</dt><dd>" + esc(topic.hook) + "</dd>" : "") + (topic.why ? "<dt>Why</dt><dd>" + esc(topic.why) + "</dd>" : "") +
+        "</dl>" + ((topic.sources || []).length ? "<div class=\"sources\" style=\"margin-top:10px\">" + topic.sources.map((s) => "<a class=\"chip\" target=\"_blank\" rel=\"noopener noreferrer\" href=\"" + esc(safeUrl(s.url)) + "\">" + esc(s.name || s.url) + " ↗</a>").join("") + "</div>" : "") + "</section>";
+    }
+    if (f.research_md) html += "<section class=\"panel\">" + md(f.research_md) + "</section>";
+    else html += "<div class=\"empty\" style=\"margin-top:16px\">No research yet.</div>";
+
+    const credits = d.credits || [];
+    const photos = d.photos || [];
+    if (credits.length || photos.length) {
+      const byUrl = {};
+      credits.forEach((c) => { if (c.file_url) byUrl[c.file_url] = c; });
+      const items = credits.map((c) => photoHtml(c.file_url, c));
+      photos.forEach((p) => { if (!byUrl[p]) items.push(photoHtml(p, null)); });
+      html += "<section class=\"panel\"><h2>Photos (" + items.length + ")</h2><div class=\"photos\">" + items.join("") + "</div></section>";
+    }
+    el.innerHTML = html;
+  }
+  function photoHtml(url, c) {
+    const name = mediaName(url);
+    const meta = c
+      ? "<b title=\"" + esc(c.title || name) + "\">" + esc(name) + "</b><div class=\"lic\">" + esc(c.license || "licence ?") + "</div>" +
+        "<div class=\"muted\">" + esc(c.artist || "author unknown") + "</div>" +
+        (c.page ? "<a href=\"" + esc(safeUrl(c.page)) + "\" target=\"_blank\" rel=\"noopener noreferrer\">Source page ↗</a>" : "")
+      : "<b>" + esc(name) + "</b><div class=\"warn\">No licence recorded in credits.json</div>";
+    return "<figure class=\"photo\" style=\"margin:0\"><a class=\"img\" href=\"" + esc(url) + "\" target=\"_blank\" rel=\"noopener\" style=\"background-image:url('" + esc(url) + "')\" aria-label=\"Open " + esc(name) + "\"></a><figcaption class=\"meta\">" + meta + "</figcaption></figure>";
+  }
+
+  // --- Post tab
+  async function shareToPhone(id, what, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const r = await POST("/api/episode/" + encodeURIComponent(id) + "/share", { what });
+      toast("Share menu opened at your pointer with " + r.files.join(", ") + ". Choose LocalSend, AirDrop or anything else.", "ok");
+    } catch (e) { toast(e.message); }
+    if (btn) btn.disabled = false;
+  }
+  function tabPost(el, d) {
+    const sharePanel = (d.final_video || (d.post_kit && d.post_kit.exists))
+      ? "<section class=\"panel share-panel\"><h2>Share</h2><p class=\"small muted\">Opens the macOS Share menu (like Finder's) at your pointer with the video, caption.txt and first-comment.txt attached. Pick LocalSend, AirDrop, Messages…</p>" +
+        "<div class=\"btn-row\"><button class=\"btn btn-gold\" type=\"button\" data-share=\"kit\">Share…</button><button class=\"btn\" type=\"button\" data-share=\"video\">Share video only…</button></div></section>"
+      : "";
+    const cleanupHtml = (() => {
+      const st0 = d.status || {};
+      if (!st0.posted_at) return "";
+      const c = st0.cleanup;
+      return "<section class=\"panel\"><h2>Clean up</h2>" +
+        (c ? "<p class=\"small\">Cleaned " + esc(fmtDate(c.at)) + ": " + esc(String(c.freed_mb)) + " MB moved to the Trash (" + esc(String((c.moved || []).length)) + " items). Empty the Trash to free the space for good.</p>"
+           : "<p class=\"small muted\">After posting, old renders, the full-quality master, test snapshots, auditions, unused photo candidates and the post-kit copy of the video move to the macOS Trash. The posted video, script, research, voice and sound effects stay.</p>") +
+        "<div class=\"btn-row\"><button class=\"btn\" type=\"button\" id=\"run-cleanup\">" + (c ? "Clean up again" : "Clean up now") + "</button></div></section>";
+    })();
+    const f = d.files || {};
+    const st = d.status || {};
+    const kit = d.post_kit || { exists: false, files: [] };
+    const cover = (kit.files || []).find((x) => /^cover\./i.test(x.name));
+    const approved = st.video_review && st.video_review.state === "approved";
+    const finalName = d.final_video ? mediaName(d.final_video) : null;
+    let html = "<div class=\"grid-2\">";
+    html += f.caption_txt ? textPanel("Caption", f.caption_txt, "caption", "") : "<section class=\"panel\"><h3>Caption</h3><p class=\"muted\">No caption.txt yet.</p></section>";
+    html += f.first_comment_txt ? textPanel("First comment (pin it)", f.first_comment_txt, "comment", "") : "<section class=\"panel\"><h3>First comment</h3><p class=\"muted\">No first-comment.txt yet.</p></section>";
+    html += "</div>";
+
+    // post kit
+    const kitJob = latestJob("postkit");
+    html += "<section class=\"panel\"><h2>Post kit</h2><div class=\"grid-2\"><div>";
+    if (cover) html += "<a href=\"" + esc(cover.url) + "\" target=\"_blank\" rel=\"noopener\"><img class=\"cover\" src=\"" + esc(cover.url) + "\" alt=\"Cover image\"></a>";
+    else html += "<p class=\"muted\">No cover yet. Making the post kit creates it.</p>";
+    html += "</div><div>";
+    if (kit.exists) {
+      html += "<p class=\"small\"><span class=\"chip green\">Kit ready</span> in <span class=\"mono\">ready-to-post/" + esc(d.id) + "/</span></p><ul class=\"file-list\">" +
+        (kit.files || []).map((x) => "<li><a href=\"" + esc(x.url) + "\" target=\"_blank\" rel=\"noopener\"" + (/\.(mp4|jpg|png)$/i.test(x.name) ? " download" : "") + ">" + esc(x.name) + "</a></li>").join("") + "</ul>";
+      if (kit.dir_url) html += "<p class=\"small\" style=\"margin-top:8px\"><a href=\"" + esc(kit.dir_url) + "\" target=\"_blank\" rel=\"noopener\">Open kit folder ↗</a></p>";
+    } else if ((d.status || {}).posted_at) {
+      html += "<p class=\"small\"><span class=\"chip green\">Posted</span> The kit's video copy was tidied away after posting; the caption, first comment and cover are kept" +
+        ((kit.files || []).length ? ":" : ".") + "</p>" +
+        ((kit.files || []).length ? "<ul class=\"file-list\">" + kit.files.map((x) => "<li><a href=\"" + esc(x.url) + "\" target=\"_blank\" rel=\"noopener\">" + esc(x.name) + "</a></li>").join("") + "</ul>" : "");
+    } else {
+      html += "<p class=\"muted small\">No post kit yet.</p>";
+    }
+    html += "<div class=\"btn-row\" style=\"margin-top:10px\"><button class=\"btn " + (kit.exists || (d.status || {}).posted_at ? "" : "btn-gold") + "\" id=\"make-kit\" type=\"button\"" +
+      (!approved || !finalName ? " disabled" : "") + ">" + (kit.exists ? "Remake post kit" : "Make post kit") + "</button></div>" +
+      (!approved ? "<p class=\"muted small\">Approve the video on the Review tab first.</p>" : "<p class=\"muted small\">Uses " + esc(finalName || "?") + ".</p>") +
+      jobBox(kitJob) + "</div></div></section>";
+
+    // posting
+    html += "<section class=\"panel\"><h2>Posting</h2>";
+    if (st.posted_at) {
+      html += "<dl class=\"kv\"><dt>Posted</dt><dd>" + esc(fmtDate(st.posted_at)) + "</dd><dt>Instagram</dt><dd>" +
+        (st.ig_url ? "<a href=\"" + esc(safeUrl(st.ig_url)) + "\" target=\"_blank\" rel=\"noopener noreferrer\">" + esc(st.ig_url) + "</a>" : "<span class=\"muted\">no link saved</span>") + "</dd></dl>" +
+        "<div class=\"btn-row\" style=\"margin-top:12px\"><a class=\"btn\" href=\"" + epLink(d.id, "tracking") + "\">Add numbers</a>" +
+        "<span><button class=\"btn btn-red btn-small\" id=\"unmark\" type=\"button\">Un-mark posted</button></span></div>";
+    } else {
+      html += "<p class=\"muted small\">Post by hand from the kit, then record it here.</p>" +
+        "<div class=\"grid-2\"><div class=\"field\"><label for=\"posted-at\">Posted at</label><input type=\"datetime-local\" id=\"posted-at\" value=\"" + dtLocalValue(new Date()) + "\"></div>" +
+        "<div class=\"field\"><label for=\"ig-url\">Instagram reel link</label><input type=\"url\" id=\"ig-url\" placeholder=\"https://www.instagram.com/reel/…\"></div></div>" +
+        "<button class=\"btn btn-gold\" id=\"mark-posted\" type=\"button\">Mark as posted</button>";
+    }
+    html += "</section>";
+    el.innerHTML = sharePanel + html + cleanupHtml;
+    $$("[data-share]", el).forEach((b) => { b.onclick = () => shareToPhone(d.id, b.dataset.share, b); });
+    const rc = $("#run-cleanup", el);
+    if (rc) rc.onclick = (ev) => confirmInline(ev.currentTarget, "Move this episode's leftover files to the Trash?",
+      () => startJob("cleanup", d.id, null, rc), { yes: "Clean up" });
+
+    bindCopy(el, { caption: f.caption_txt, comment: f.first_comment_txt });
+    const mk = $("#make-kit", el);
+    if (mk) mk.onclick = (ev) => {
+      const go = () => startJob("postkit", d.id, null, mk);
+      if (kit.exists) confirmInline(ev.currentTarget, "Replace the existing kit files?", go, { yes: "Remake" });
+      else go();
+    };
+    const mp = $("#mark-posted", el);
+    if (mp) mp.onclick = async () => {
+      const v = $("#posted-at").value;
+      const when = v ? new Date(v) : new Date();
+      if (isNaN(when)) { toast("That date doesn't look right."); return; }
+      const ig = $("#ig-url").value.trim();
+      if (ig && !/^https?:\/\//i.test(ig)) { toast("The Instagram link should start with https://"); return; }
+      mp.disabled = true;
+      try {
+        await POST("/api/episode/" + encodeURIComponent(d.id) + "/posted", { posted_at: isoLocal(when), ig_url: ig || null });
+        await afterStatusChange("Marked as posted. Numbers are due at 24 h, 72 h and 7 days.");
+      } catch (e) { toast(e.message); mp.disabled = false; }
+    };
+    const um = $("#unmark", el);
+    if (um) um.onclick = (ev) => confirmInline(ev.currentTarget, "Un-mark as posted? Saved numbers stay.", async () => {
+      try {
+        await POST("/api/episode/" + encodeURIComponent(d.id) + "/posted", { posted_at: null });
+        await afterStatusChange("Un-marked.");
+      } catch (e) { toast(e.message); }
+    }, { yes: "Un-mark" });
+  }
+
+  // --- Tracking tab
+  function tabTracking(el, d) {
+    const st = d.status || {};
+    const metrics = (st.metrics || []).slice().sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    const due = d.metrics_due || [];
+    let html = "";
+    if (!st.posted_at) {
+      html += "<div class=\"empty\">Not posted yet. Mark it as posted on the <a href=\"" + epLink(d.id, "post") + "\">Post</a> tab, then add numbers here.</div>";
+    }
+    if (due.length) {
+      html += "<div class=\"due\"><span class=\"badge\">Numbers due</span>" + due.map((x) => "<span class=\"chip gold\">" + esc(x) + "</span>").join("") +
+        "<span class=\"muted small\">Open Instagram Insights for the reel and copy the numbers below.</span></div>";
+    }
+    const firstDue = due[0] || "24h";
+    const labels = ["24h", "72h", "7d"];
+    html += "<section class=\"panel\"><h2>Add a snapshot</h2><form id=\"metrics-form\" class=\"metrics-form\">" +
+      "<div><label for=\"m-label\">When</label><select id=\"m-label\">" + labels.map((l) => "<option" + (l === firstDue ? " selected" : "") + ">" + l + "</option>").join("") + "<option value=\"other\">other…</option></select></div>" +
+      "<div id=\"m-other-wrap\" hidden><label for=\"m-other\">Label</label><input type=\"text\" id=\"m-other\" placeholder=\"e.g. 30d\"></div>" +
+      METRIC_FIELDS.map((k) => "<div><label for=\"m-" + k + "\">" + k[0].toUpperCase() + k.slice(1) + "</label><input type=\"number\" min=\"0\" step=\"1\" inputmode=\"numeric\" id=\"m-" + k + "\"></div>").join("") +
+      "<div><button class=\"btn btn-gold\" type=\"submit\" style=\"width:100%\">Save</button></div></form>" +
+      "<p class=\"muted small\" style=\"margin:8px 0 0\">Saving a label that already exists replaces it.</p></section>";
+    html += "<section class=\"panel\"><h2>Snapshots</h2>";
+    if (!metrics.length) html += "<p class=\"muted\">No numbers yet.</p>";
+    else {
+      html += "<div class=\"table-wrap\"><table><thead><tr><th>Label</th><th>Saved</th>" + METRIC_FIELDS.map((k) => "<th class=\"num\">" + k + "</th>").join("") + "</tr></thead><tbody>" +
+        metrics.map((m) => "<tr><td><span class=\"chip\">" + esc(m.label) + "</span></td><td class=\"small muted nowrap\">" + esc(fmtDate(m.at)) + "</td>" +
+          METRIC_FIELDS.map((k) => "<td class=\"num\">" + num(m[k]) + "</td>").join("") + "</tr>").join("") + "</tbody></table></div>";
+    }
+    html += "</section>";
+    el.innerHTML = html;
+
+    const sel = $("#m-label", el);
+    sel.onchange = () => { $("#m-other-wrap").hidden = sel.value !== "other"; };
+    $("#metrics-form", el).onsubmit = async (ev) => {
+      ev.preventDefault();
+      const label = sel.value === "other" ? $("#m-other").value.trim() : sel.value;
+      if (!label) { toast("Give the snapshot a label."); return; }
+      const body = { label };
+      for (const k of METRIC_FIELDS) {
+        const v = $("#m-" + k).value.trim();
+        if (v !== "" && (isNaN(Number(v)) || Number(v) < 0)) { toast(k + " should be a number."); return; }
+        body[k] = v === "" ? 0 : Math.round(Number(v));
+      }
+      const replacing = metrics.some((m) => m.label === label);
+      const save = async () => {
+        try { await POST("/api/episode/" + encodeURIComponent(d.id) + "/metrics", body); await afterStatusChange(label + " numbers saved."); }
+        catch (e) { toast(e.message); }
+      };
+      if (replacing) confirmInline(ev.submitter || $("#metrics-form button[type=submit]"), "Replace the saved " + label + " numbers?", save, { yes: "Replace", calm: true });
+      else save();
+    };
+  }
+
+  // --- Build tab
+  const BUILD_ACTIONS = [
+    ["build", "Build", "Runs tools/build.py: makes the composition and the audio mix."],
+    ["check", "Check", "Lints the HyperFrames project for errors."],
+    ["snapshot", "Snapshots", "Grabs still frames at the given seconds so you can eyeball the video."],
+    ["render", "Render video", "Renders the final Instagram video (storybook episodes: about 2 minutes; older episodes: several minutes). Resets the video review."],
+  ];
+  function latestJob(action) {
+    const list = state.episodeJobs.filter((j) => !action || j.action === action);
+    list.sort((a, b) => String(b.started).localeCompare(String(a.started)));
+    const j = list[0];
+    return j ? Object.assign({}, j, state.jobCache[j.job_id] || {}) : null;
+  }
+  function jobBox(j) {
+    if (!j) return "";
+    const outs = (j.outputs || []).filter((u) => /\.(png|jpe?g|webp)$/i.test(u));
+    const other = (j.outputs || []).filter((u) => !/\.(png|jpe?g|webp)$/i.test(u));
+    return "<div class=\"job-box\" data-job-box=\"" + esc(j.job_id) + "\" style=\"margin-top:12px\">" +
+      "<div class=\"btn-row small\"><strong>" + esc(JOB_LABEL[j.action] || j.action) + "</strong>" + jobChip(j.state) +
+      "<span class=\"muted\">" + esc(fmtDate(j.started)) + (j.ended ? " → " + esc(fmtDate(j.ended)) : "") + "</span>" +
+      (j.state === "running" ? "<span class=\"spinner\"></span>" : "") + "</div>" +
+      "<pre class=\"log\" data-job-log=\"" + esc(j.job_id) + "\">" + esc(j.log_tail || (j.state === "running" ? "Starting…" : "(open to load the log)")) + "</pre>" +
+      (outs.length ? "<div class=\"thumbs\">" + outs.map((u) => "<a href=\"" + esc(u) + "\" target=\"_blank\" rel=\"noopener\" style=\"background-image:url('" + esc(u) + "')\" title=\"" + esc(mediaName(u)) + "\"></a>").join("") + "</div>" : "") +
+      (other.length ? "<ul class=\"file-list\">" + other.map((u) => "<li><a href=\"" + esc(u) + "\" target=\"_blank\" rel=\"noopener\">" + esc(mediaName(u)) + "</a></li>").join("") + "</ul>" : "") +
+      "</div>";
+  }
+  function voiceLabels(info) {
+    const l = info.labels || {};
+    return ["gender", "age", "accent", "language", "use_case"].filter((k) => l[k]).map((k) => "<span class=\"chip\">" + esc(String(l[k]).replace(/_/g, " ")) + "</span>").join(" ");
+  }
+  function voicePanelHtml(d) {
+    const v = d.voice || {};
+    const vw = d.voiced_with;
+    const chk = state.voiceCheck && state.voiceCheck.ep === d.id ? state.voiceCheck : null;
+    const credits = d.vo_chars ? " (about " + d.vo_chars.toLocaleString() + " ElevenLabs credits)" : "";
+    let h = "<section class=\"panel\" id=\"voice-panel\"><h2>Voice</h2>" +
+      "<p class=\"small\">Using <b>" + esc(v.name || v.id || "?") + "</b> <code>" + esc(v.id || "") + "</code> · " +
+      (v.source === "episode" ? "set for this episode" : "channel default") + " · Malayalam</p>" +
+      (d.voice_en && d.voice_en.id ? "<p class=\"small muted\">English lines: <b>" + esc(d.voice_en.name || "") + "</b> <code>" + esc(d.voice_en.id) + "</code></p>" : "");
+    if (vw && vw !== v.id) {
+      h += "<div class=\"warn-box small\">The current voiceover was recorded with <code>" + esc(vw) + "</code>. Re-record it to use this voice" + esc(credits) + ".<div class=\"btn-row\" style=\"margin-top:8px\"><button class=\"btn btn-gold\" type=\"button\" id=\"voice-rerecord\">Re-record voice…</button></div></div>";
+    } else if (!vw) {
+      h += "<p class=\"muted small\">This voice is used when the voiceover is recorded.</p>";
+    }
+    h += "<label class=\"small muted\" for=\"voice-id\">Paste an ElevenLabs voice ID (from the voice's page or the Voice Library)</label>" +
+      "<div class=\"inline-input\"><input type=\"text\" id=\"voice-id\" placeholder=\"e.g. pNInz6obpgDQGcFmaJgB\" value=\"" + esc(chk ? chk.id : "") + "\" autocomplete=\"off\" spellcheck=\"false\">" +
+      "<button class=\"btn\" type=\"button\" id=\"voice-check\">Check</button></div>";
+    if (chk && chk.loading) h += "<p class=\"muted small\"><span class=\"spinner\" style=\"display:inline-block;vertical-align:middle\"></span> Looking up the voice…</p>";
+    if (chk && chk.error) h += "<p class=\"small red-text\">" + esc(chk.error) + "</p>";
+    if (chk && chk.info) {
+      const i = chk.info;
+      h += "<div class=\"voice-result\"><p><b>" + esc(i.name) + "</b> " + (i.in_account ? "<span class=\"chip green\">Ready to use</span>" : "<span class=\"chip gold\">Voice Library</span>") + "</p>" +
+        "<p class=\"small\">" + voiceLabels(i) + "</p>" + (i.description ? "<p class=\"muted small\">" + esc(i.description) + "</p>" : "") +
+        (i.preview_url ? "<audio controls preload=\"none\" src=\"" + esc(safeUrl(i.preview_url)) + "\"></audio><p class=\"muted small\">ElevenLabs' sample clip (usually English). Malayalam will sound different.</p>" : "") +
+        (!i.in_account && String(i.tier || "").toLowerCase() === "free"
+          ? "<div class=\"warn-box small\">This is a Voice Library voice. ElevenLabs lets <b>paid plans</b> (Starter, about $5/month) use library voices directly, with nothing saved to your account. Your plan is <b>Free</b>, so recording with this voice will fail until you upgrade. You can still pick it now.</div>"
+          : "") +
+        "<div class=\"btn-row\"><button class=\"btn btn-green\" type=\"button\" data-voice-use=\"episode\">Use for this episode</button><button class=\"btn\" type=\"button\" data-voice-use=\"channel\">Make channel default</button><button class=\"btn btn-ghost\" type=\"button\" data-voice-use=\"english\">Use for English lines</button></div></div>";
+    }
+    if (v.source === "episode") h += "<div class=\"btn-row\" style=\"margin-top:10px\"><button class=\"btn btn-ghost btn-small\" type=\"button\" id=\"voice-reset\">Use the channel default instead</button></div>";
+    return h + "</section>";
+  }
+  function bindVoicePanel(el, d) {
+    const redraw = () => { const p = $("#voice-panel", el); if (p) { p.outerHTML = voicePanelHtml(d); bindVoicePanel(el, d); } };
+    const check = async () => {
+      const id = ($("#voice-id", el).value || "").trim();
+      if (!id) { toast("Paste a voice ID first."); return; }
+      state.voiceCheck = { ep: d.id, id, loading: true }; redraw();
+      try { state.voiceCheck = { ep: d.id, id, info: await GET("/api/voice/" + encodeURIComponent(id)) }; }
+      catch (e) { state.voiceCheck = { ep: d.id, id, error: e.message }; }
+      redraw();
+    };
+    $("#voice-check", el).onclick = check;
+    $("#voice-id", el).onkeydown = (ev) => { if (ev.key === "Enter") check(); };
+    const add = $("#voice-add", el);
+    if (add) add.onclick = async () => {
+      add.disabled = true;
+      try { await POST("/api/voice/" + encodeURIComponent(state.voiceCheck.id) + "/add", {}); toast("Added to your ElevenLabs voices.", "ok"); await check(); }
+      catch (e) { toast(e.message); add.disabled = false; }
+    };
+    $$("[data-voice-use]", el).forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true;
+        const id = state.voiceCheck.id;
+        try {
+          if (b.dataset.voiceUse === "channel") await POST("/api/settings", { voice_id: id });
+          else if (b.dataset.voiceUse === "english") await POST("/api/settings", { voice_id: id, lang: "en" });
+          else await POST("/api/episode/" + encodeURIComponent(d.id) + "/voice", { voice_id: id });
+          state.voiceCheck = null;
+          await afterStatusChange(b.dataset.voiceUse === "channel" ? "Channel default voice updated." : b.dataset.voiceUse === "english" ? "English voice updated." : "Voice set for this episode.");
+        } catch (e) { toast(e.message); b.disabled = false; }
+      };
+    });
+    const reset = $("#voice-reset", el);
+    if (reset) reset.onclick = async () => {
+      try { await POST("/api/episode/" + encodeURIComponent(d.id) + "/voice", { voice_id: null }); await afterStatusChange("Back to the channel default voice."); }
+      catch (e) { toast(e.message); }
+    };
+    const rr = $("#voice-rerecord", el);
+    if (rr) rr.onclick = () => {
+      const v = d.voice || {};
+      sendChat(d.id, "Re-record the voiceover for this episode with voice " + v.id + " (" + (v.name || "") + "): run tools/vo_elevenlabs.py (it picks up the episode's voice setting), then tools/vo_append.py for the closing question, then rebuild. Estimate the credits and ask me to confirm first.", { open: true });
+    };
+  }
+  const PRODUCE_PROMPT = "Script is approved. Produce the video: PRODUCTION.md steps 6–13 (voice with the episode's voice setting, closing question, music download, sound effects, build script, build, check, snapshots, render). Estimate the ElevenLabs credits for the voice and sound effects and ask me to confirm before spending them.";
+  function nextStepHtml(d) {
+    if (d.has_build) return "";
+    const approved = d.status && d.status.script_review && d.status.script_review.state === "approved";
+    if (!approved) return "<section class=\"panel\"><h2>Not ready to build</h2><p class=\"muted small\">The video steps start after you approve the script on the <a href=\"" + epLink(d.id, "review") + "\">Review</a> tab.</p></section>";
+    return "<section class=\"panel next-step\"><h2>Next: produce the video</h2><p class=\"small\">The script is approved. Claude now records the voice, picks music and sound effects, writes this episode's build script, builds and renders. " +
+      "It will ask you to confirm before spending ElevenLabs credits" + (d.vo_chars ? " (voice ≈ " + d.vo_chars.toLocaleString() + " credits)" : "") + ".</p>" +
+      "<div class=\"btn-row\"><button class=\"btn btn-gold\" type=\"button\" id=\"produce-video\">Produce the video</button></div></section>";
+  }
+  function audioPanelHtml(d, compact) {
+    const a = d.audio || {};
+    if (!a.vo && !compact) return "<section class=\"panel\"><h2>🎧 Voiceover</h2><p class=\"muted small\">Not recorded yet. It is made after you approve the storyboard (or with Record voice below).</p></section>";
+    if (!a.vo) return "";
+    const row = (label, url, note) => url ? "<div class=\"audio-row\"><div class=\"audio-label\"><b>" + esc(label) + "</b>" + (note ? " <span class=\"muted small\">" + esc(note) + "</span>" : "") + "</div><audio controls preload=\"none\" src=\"" + esc(url) + "\"></audio></div>" : "";
+    return "<section class=\"panel audio-panel\"><h2>🎧 Listen</h2>" +
+      row("Voiceover", a.vo, a.vo_at ? "recorded " + fmtDate(a.vo_at) : "") +
+      (compact ? "" : row("Background (music + scene sounds)", a.mix, "the bed under the voice") + row("Music", a.music, "") + row("End credit", a.endcredit, "follow line, added at the end")) +
+      "</section>";
+  }
+  function puranaVoiceHtml(d, running) {
+    const st = d.status || {};
+    const ok = st.script_review && st.script_review.state === "approved";
+    const has = !!d.voiced_with || d.stage_index >= STAGES.indexOf("video");
+    let h = "<section class=\"panel gate\"><h2>1 · Record the voice</h2>";
+    if (!ok) h += "<p class=\"muted\">Approve the storyboard first.</p>";
+    else if (!d.clips_done) h += "<p class=\"muted\">Make the motion clips first (Clips tab), so the voice and video stay in step.</p>";
+    else h += "<p>" + (has ? "Voice recorded. Re-record only if the script changed." : "Ready to record.") + " About <b>" + d.costs.voice_eleven.toLocaleString() + "</b> ElevenLabs credits.</p>" +
+      "<div class=\"btn-row\"><span id=\"rv-wrap\"><button class=\"btn " + (has ? "" : "btn-gold") + "\" type=\"button\" id=\"record-voice\"" + (running ? " disabled" : "") + ">" + (has ? "Re-record voice" : "Record voice") + "</button></span></div>";
+    return h + "<p class=\"small muted\">2 · Then Build → Snapshots → Render below. Review the video, then Publish.</p></section>";
+  }
+  function tabBuild(el, d) {
+    const running = state.episodeJobs.find((j) => (state.jobCache[j.job_id] || j).state === "running");
+    const notReady = !d.has_build && !d.purana;
+    let html = (d.purana ? audioPanelHtml(d, false) + puranaVoiceHtml(d, running) : nextStepHtml(d)) + voicePanelHtml(d) + "<section class=\"panel\"><h2>Run a step</h2><p class=\"muted small\">These run locally, with no paid APIs. One job at a time per episode." +
+      (running ? " <b>A " + esc(JOB_LABEL[running.action] || running.action) + " job is running.</b>" : "") +
+      (notReady ? " <b>These unlock once Claude has written this episode's build script.</b>" : "") + "</p><div class=\"job-actions\">" +
+      BUILD_ACTIONS.map(([a, label, help]) => "<div class=\"panel job-action\" style=\"margin:0\"><strong>" + label + "</strong><p>" + esc(help) + "</p>" +
+        (a === "snapshot" ? "<div class=\"inline-input\"><input type=\"text\" id=\"snap-at\" value=\"3,15,30,45,60,75,90\" aria-label=\"Seconds to snapshot\"></div>" : "") +
+        "<span><button class=\"btn " + (a === "render" ? "btn-gold" : "") + "\" type=\"button\" data-run=\"" + a + "\"" + (running || notReady ? " disabled" : "") + ">" + label + "</button></span></div>").join("") +
+      "</div></section>";
+    const last = latestJob(null);
+    html += "<section class=\"panel\"><h2>Latest job</h2>" + (last ? jobBox(last) : "<p class=\"muted\">No jobs for this episode yet.</p>") + "</section>";
+    const lastSnap = latestJob("snapshot");
+    if (lastSnap && last && lastSnap.job_id !== last.job_id && (lastSnap.outputs || []).length) {
+      html += "<section class=\"panel\"><h2>Last snapshots</h2>" + jobBox(lastSnap) + "</section>";
+    }
+    el.innerHTML = html;
+    bindVoicePanel(el, d);
+    const rv = $("#record-voice", el);
+    if (rv) rv.onclick = (ev) => confirmInline(ev.currentTarget, "Spend about " + d.costs.voice_eleven.toLocaleString() + " ElevenLabs credits to record the voice?", () => startJob("voice", d.id, { confirm: true }, rv), { yes: "Record", calm: true });
+    const pv = $("#produce-video", el);
+    if (pv) pv.onclick = () => sendChat(d.id, PRODUCE_PROMPT, { open: true });
+    $$("[data-run]", el).forEach((b) => {
+      b.onclick = (ev) => {
+        const a = b.dataset.run;
+        const extra = a === "snapshot" ? { at: ($("#snap-at").value || "").replace(/\s+/g, "") } : null;
+        if (a === "render") confirmInline(ev.currentTarget, "Render takes several minutes and resets the video review. Start?", () => startJob(a, d.id, extra, b), { yes: "Render", calm: true });
+        else startJob(a, d.id, extra, b);
+      };
+    });
+    // load log tails for shown finished jobs
+    $$("[data-job-log]", el).forEach((pre) => {
+      const id = pre.dataset.jobLog;
+      if (!(state.jobCache[id] && state.jobCache[id].log_tail != null)) fetchJob(id);
+    });
+  }
+  async function startJob(action, episode, extra, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const body = Object.assign({ action }, episode ? { episode } : {}, extra || {});
+      const r = await POST("/api/jobs", body);
+      const job = { job_id: r.job_id, action, episode, state: "running", started: isoLocal(new Date()), outputs: [] };
+      state.jobCache[r.job_id] = job;
+      state.episodeJobs.unshift(job);
+      toast((JOB_LABEL[action] || action) + " started.", "ok");
+      watchJob(r.job_id);
+      drawTab();
+    } catch (e) {
+      toast(e.status === 409 ? "Another job is already running for this episode. Wait for it to finish." : e.message);
+      if (btn) btn.disabled = false;
+    }
+  }
+  async function fetchJob(id) {
+    try {
+      const j = await GET("/api/jobs/" + encodeURIComponent(id));
+      state.jobCache[id] = j;
+      const k = state.episodeJobs.findIndex((x) => x.job_id === id);
+      if (k >= 0) state.episodeJobs[k] = Object.assign({}, state.episodeJobs[k], j);
+      updateJobDom(j);
+      return j;
+    } catch (e) { return null; }
+  }
+  function updateJobDom(j) {
+    $$("[data-job-log=\"" + CSS.escape(j.job_id) + "\"]").forEach((pre) => {
+      const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 30;
+      pre.textContent = j.log_tail || (j.state === "running" ? "Starting…" : "(no output)");
+      if (atBottom || j.state === "running") pre.scrollTop = pre.scrollHeight;
+    });
+  }
+  function watchJob(id, onEnd) {
+    if (state.jobPollers[id]) return;
+    const tick = async () => {
+      const j = await fetchJob(id);
+      if (j && j.state !== "running") {
+        clearInterval(state.jobPollers[id]); delete state.jobPollers[id];
+        if (onEnd) onEnd(j);
+        if (j.state === "failed") toast((JOB_LABEL[j.action] || j.action) + " failed. The log shows why.");
+        else toast((JOB_LABEL[j.action] || j.action) + " finished.", "ok");
+        if (state.route.view === "episode" && j.episode === state.route.id) {
+          if (["build", "post", "story", "clips"].includes(state.route.tab)) drawTab();
+          afterJobRefresh();
+        } else if (state.route.view === "jobs") renderJobs();
+      }
+    };
+    state.jobPollers[id] = setInterval(tick, 2000);
+    tick();
+  }
+  async function afterJobRefresh() {
+    try { await loadEpisodes(); } catch (e) { /* ignore */ }
+    refreshEpisode();
+  }
+
+  // ---------- tracking page ----------
+  function bindSync() {
+    const b = $("#pull-stats"), lab = $("#sync-state");
+    if (!b) return;
+    const last = state.episodes.length ? null : null;
+    GET("/api/metrics/last").then((r) => { if (lab && r && r.at) lab.textContent = "Last synced " + ago(r.at); }).catch(() => {});
+    const running = Object.values(state.jobCache).find((j) => j && j.action === "metrics" && j.state === "running");
+    const busy = (on) => { b.disabled = on; b.innerHTML = on ? "<span class=\"spinner\" style=\"display:inline-block;vertical-align:middle\"></span> Syncing…" : "Sync stats now"; };
+    const follow = (id) => { busy(true); watchJob(id, (j) => { busy(false); if (j.state === "done") { toast("Stats synced.", "ok"); if (state.route.view === "tracking") renderTracking(); } }); };
+    if (running) follow(running.job_id);
+    b.onclick = async () => {
+      busy(true);
+      try {
+        const r = await POST("/api/jobs", { action: "metrics" });
+        state.jobCache[r.job_id] = { job_id: r.job_id, action: "metrics", state: "running" };
+        follow(r.job_id);
+      } catch (e) { busy(false); toast(e.status === 409 ? "A sync is already running." : e.message); }
+    };
+  }
+  async function renderTracking() {
+    if (!state.episodes.length) await loadEpisodes();
+    const posted = state.episodes.filter((e) => e.stage === "posted" || e.archived);
+    let html = "<div class=\"page-head\"><h1>Tracking</h1><div class=\"btn-row\"><span id=\"sync-state\" class=\"muted small\"></span><button class=\"btn btn-gold\" type=\"button\" id=\"pull-stats\">Sync stats now</button></div></div>" +
+      "<p class=\"muted small\">Views, reach, shares, saves and watch time for every posted reel, straight from the Instagram API (free). Syncs by itself every 6 hours; press <b>Sync stats now</b> for the latest numbers.</p>";
+    setTimeout(bindSync, 0);
+    if (!posted.length) { setMain(html + "<div class=\"empty\">Nothing posted yet. Mark a reel as posted on its Post tab.</div>"); return; }
+    setMain(html + "<div class=\"loading\">Loading numbers…</div>");
+    const details = await Promise.all(posted.map((e) => GET("/api/episode/" + encodeURIComponent(e.id)).catch(() => null)));
+    if (state.route.view !== "tracking") return;
+    setTimeout(bindSync, 0);
+    const rows = details.filter((d) => d && d.status && d.status.posted_at).map((d) => {
+      const st = d.status || {};
+      const m = (st.metrics || []).slice().sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] || null;
+      return { d, st, m };
+    }).sort((a, b) => String(b.st.posted_at).localeCompare(String(a.st.posted_at)));
+    const due = rows.filter((r) => (r.d.metrics_due || []).length);
+    if (due.length) {
+      html += "<section class=\"needs-strip\"><h2>Numbers due</h2><div class=\"needs-list\">" + due.map((r) =>
+        "<a class=\"need-item\" href=\"" + epLink(r.d.id, "tracking") + "\"><div style=\"min-width:0\"><strong>Add " + esc(r.d.metrics_due.join(", ")) + " numbers</strong><span>" + esc(r.d.title) + "</span></div><span class=\"need-arrow\">→</span></a>").join("") +
+        "</div></section>";
+    }
+    const cols = ["views", "reach", "shares", "saves", "follows"];
+    html += "<div class=\"table-wrap\"><table><thead><tr><th>Reel</th><th>Posted</th><th>Latest</th>" + cols.map((c) => "<th class=\"num\">" + c + "</th>").join("") + "</tr></thead><tbody>" +
+      rows.map((r) => "<tr><td><a href=\"" + epLink(r.d.id, "tracking") + "\">" + esc(r.d.title) + "</a><div class=\"muted small mono\">" + esc(r.d.id) + "</div></td>" +
+        "<td class=\"small\">" + esc(fmtDate(r.st.posted_at, false)) + (r.st.ig_url ? "<br><a href=\"" + esc(safeUrl(r.st.ig_url)) + "\" target=\"_blank\" rel=\"noopener noreferrer\">Instagram ↗</a>" : "") + "</td>" +
+        "<td>" + (r.m ? "<span class=\"chip\">" + esc(r.m.label) + "</span>" : "<span class=\"muted small\">none</span>") + "</td>" +
+        cols.map((c) => "<td class=\"num\">" + (r.m ? num(r.m[c]) : "–") + "</td>").join("") + "</tr>").join("") +
+      "</tbody></table></div>";
+    html += "<div class=\"charts\">" + barChart("Follows per reel (latest snapshot)", rows, "follows") + barChart("Shares per reel (latest snapshot)", rows, "shares") + "</div>";
+    setMain(html);
+  }
+  function barChart(title, rows, key) {
+    const data = rows.slice().reverse().map((r) => ({ label: r.d.id.slice(0, 4), title: r.d.title, v: r.m ? Number(r.m[key] || 0) : 0 }));
+    const W = 480, H = 200, padL = 36, padB = 26, padT = 18;
+    const max = Math.max(1, ...data.map((x) => x.v));
+    const bw = Math.min(46, (W - padL - 10) / Math.max(1, data.length) - 10);
+    const step = (W - padL - 10) / Math.max(1, data.length);
+    let bars = "";
+    data.forEach((x, k) => {
+      const h = (H - padB - padT) * (x.v / max);
+      const xPos = padL + k * step + (step - bw) / 2;
+      const y = H - padB - h;
+      bars += "<g><title>" + esc(x.title) + ": " + x.v + "</title><rect x=\"" + xPos.toFixed(1) + "\" y=\"" + y.toFixed(1) + "\" width=\"" + bw.toFixed(1) + "\" height=\"" + Math.max(h, 1).toFixed(1) + "\" rx=\"3\" fill=\"#f2b53a\"/>" +
+        "<text x=\"" + (xPos + bw / 2).toFixed(1) + "\" y=\"" + (y - 5).toFixed(1) + "\" text-anchor=\"middle\" font-size=\"11\" fill=\"#eef1f6\" font-family=\"ui-monospace,Menlo,monospace\">" + x.v + "</text>" +
+        "<text x=\"" + (xPos + bw / 2).toFixed(1) + "\" y=\"" + (H - 8) + "\" text-anchor=\"middle\" font-size=\"11\" fill=\"#8b97ad\" font-family=\"ui-monospace,Menlo,monospace\">" + esc(x.label) + "</text></g>";
+    });
+    const axis = "<line x1=\"" + padL + "\" y1=\"" + (H - padB) + "\" x2=\"" + (W - 6) + "\" y2=\"" + (H - padB) + "\" stroke=\"#22314f\"/>" +
+      "<text x=\"" + (padL - 6) + "\" y=\"" + (padT + 4) + "\" text-anchor=\"end\" font-size=\"10\" fill=\"#8b97ad\">" + max + "</text>" +
+      "<text x=\"" + (padL - 6) + "\" y=\"" + (H - padB) + "\" text-anchor=\"end\" font-size=\"10\" fill=\"#8b97ad\">0</text>";
+    return "<section class=\"panel chart\"><h3>" + esc(title) + "</h3><svg viewBox=\"0 0 " + W + " " + H + "\" role=\"img\" aria-label=\"" + esc(title) + "\">" + axis + bars + "</svg></section>";
+  }
+
+  // ---------- jobs page ----------
+  async function renderJobs() {
+    const open = new Set($$("#main details.job[open]").map((x) => x.dataset.id));
+    const jobs = await GET("/api/jobs");
+    if (state.route.view !== "jobs") return;
+    let html = "<div class=\"page-head\"><h1>Jobs</h1><div class=\"btn-row\"><button class=\"btn btn-small\" id=\"jobs-refresh\" type=\"button\">Refresh</button></div></div>";
+    if (!jobs || !jobs.length) { setMain(html + "<div class=\"empty\">No jobs yet.</div>"); $("#jobs-refresh").onclick = renderJobs; return; }
+    html += "<div class=\"jobs\">" + jobs.map((j) => "<details class=\"job\" data-id=\"" + esc(j.job_id) + "\"" + (open.has(j.job_id) ? " open" : "") + "><summary>" +
+      "<span class=\"job-name\">" + esc(JOB_LABEL[j.action] || j.action) + "</span>" + jobChip(j.state) +
+      (j.episode ? "<a class=\"chip\" href=\"" + epLink(j.episode, "build") + "\">" + esc(j.episode) + "</a>" : "<span class=\"chip\">global</span>") +
+      "<span class=\"muted small\">" + esc(fmtDate(j.started)) + (j.ended ? " · took " + esc(duration(j.started, j.ended)) : "") + "</span></summary>" +
+      "<div class=\"job-body\">" + jobBox(Object.assign({}, j, state.jobCache[j.job_id] || {})) + "</div></details>").join("") + "</div>";
+    setMain(html);
+    $("#jobs-refresh").onclick = renderJobs;
+    $$("#main details.job").forEach((det) => {
+      const load = () => { if (det.open) fetchJob(det.dataset.id); };
+      det.addEventListener("toggle", load);
+      load();
+    });
+    jobs.forEach((j) => { if (j.state === "running") watchJob(j.job_id); });
+  }
+  function duration(a, b) {
+    const s = Math.max(0, (new Date(b) - new Date(a)) / 1000);
+    if (isNaN(s)) return "";
+    if (s < 60) return Math.round(s) + " s";
+    if (s < 3600) return Math.floor(s / 60) + " min " + Math.round(s % 60) + " s";
+    return Math.floor(s / 3600) + " h " + Math.round((s % 3600) / 60) + " min";
+  }
+
+  // ---------- chat ----------
+  const isMobile = () => window.matchMedia("(max-width: 900px)").matches;
+  function openChat() {
+    if (isMobile()) document.body.classList.add("chat-open-m");
+    else { document.body.classList.remove("chat-closed"); lsSet("la-chat-closed", "0"); }
+    $("#chat-toggle").setAttribute("aria-expanded", "true");
+    scrollChat();
+  }
+  function closeChat() {
+    if (isMobile()) document.body.classList.remove("chat-open-m");
+    else { document.body.classList.add("chat-closed"); lsSet("la-chat-closed", "1"); }
+    $("#chat-toggle").setAttribute("aria-expanded", "false");
+  }
+  function toggleChat() {
+    const open = isMobile() ? document.body.classList.contains("chat-open-m") : !document.body.classList.contains("chat-closed");
+    if (open) closeChat(); else openChat();
+  }
+  function scrollChat() { const log = $("#chat-log"); log.scrollTop = log.scrollHeight; }
+
+  function setChatScope(scope) {
+    // save current draft
+    const input = $("#chat-input");
+    if (state.chatScope) { state.drafts[state.chatScope] = input.value; saveDrafts(); }
+    state.chatScope = scope;
+    state.chat = { messages: [], running: false };
+    state.chatKey = "";
+    $("#chat-scope").textContent = scope === "global" ? "global" : scope;
+    $("#chat-scope").title = scope === "global" ? "Not tied to an episode" : "This chat is about " + scope;
+    input.value = state.drafts[scope] || "";
+    input.placeholder = scope === "global" ? "Ask Claude Code about the channel, topics…" : "Ask Claude Code about " + scope + "…";
+    drawChat();
+    loadChat();
+  }
+  async function loadChat() {
+    const scope = state.chatScope;
+    try {
+      const c = await GET("/api/chat/" + encodeURIComponent(scope));
+      if (scope !== state.chatScope) return;
+      const key = JSON.stringify(c);
+      const wasRunning = state.chat.running;
+      state.chat = { messages: (c && c.messages) || [], running: !!(c && c.running) };
+      if (key !== state.chatKey) { state.chatKey = key; drawChat(); }
+      if (state.chat.running) scheduleChatPoll();
+      else if (wasRunning) {
+        // Claude finished: files may have changed
+        afterJobRefresh();
+      }
+    } catch (e) {
+      if (scope === state.chatScope) {
+        $("#chat-log").innerHTML = "<div class=\"chat-empty\">Couldn't load the chat: " + esc(e.message) + "</div>";
+      }
+    }
+  }
+  function scheduleChatPoll() {
+    clearTimeout(state.chatTimer);
+    state.chatTimer = setTimeout(loadChat, 2000);
+  }
+  function drawChat() {
+    const log = $("#chat-log");
+    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+    const msgs = state.chat.messages;
+    const running = state.chat.running;
+    // last assistant message index (confirm is only live there, and only if nothing came after)
+    const lastIdx = msgs.length - 1;
+    if (!msgs.length) {
+      log.innerHTML = "<div class=\"chat-empty\">" + (state.chatScope === "global"
+        ? "Chat with Claude Code about the channel: topics, ideas, fixes.<br>Open an episode to chat about that episode."
+        : "Chat with Claude Code about <b>" + esc(state.chatScope) + "</b>. It knows the episode folder and its stage.") + "</div>";
+    } else {
+      log.innerHTML = msgs.map((m, k) => {
+        const role = m.role === "assistant" || m.role === "error" ? m.role : "user";
+        let body = role === "assistant" ? md(m.text) : esc(m.text);
+        if (role === "error") body = "<strong>Claude Code failed.</strong>\n" + esc(m.text);
+        let confirm = "";
+        if (m.confirm && m.confirm.label) {
+          const live = k === lastIdx && !running;
+          confirm = "<div class=\"confirm-row\">" + (live
+            ? "<button class=\"btn btn-gold btn-small\" type=\"button\" data-confirm=\"" + esc(m.confirm.label) + "\">Confirm: " + esc(m.confirm.label) + "</button>"
+            : "<span class=\"chip\">Asked to confirm: " + esc(m.confirm.label) + "</span>") + "</div>";
+        }
+        return "<div class=\"msg " + role + "\">" + body + confirm + (m.at ? "<time>" + esc(fmtDate(m.at)) + "</time>" : "") + "</div>";
+      }).join("");
+    }
+    $("#chat-running").hidden = !running;
+    $("#fab-dot").hidden = !running;
+    $("#chat-send").disabled = running;
+    $("#chat-send").textContent = running ? "Wait…" : "Send";
+    $$("[data-confirm]", log).forEach((b) => {
+      b.onclick = () => { b.disabled = true; sendChat(state.chatScope, "CONFIRMED: " + b.dataset.confirm); };
+    });
+    if (nearBottom || running) scrollChat();
+  }
+  // Returns true if sent.
+  async function sendChat(scope, message, opts) {
+    opts = opts || {};
+    message = String(message || "").trim();
+    if (!message) return false;
+    if (opts.open) openChat();
+    try {
+      await POST("/api/chat", { scope, message });
+    } catch (e) {
+      if (!opts.quiet) toast(e.status === 409 ? "Claude is still working on the last message. Wait for it to finish." : e.message);
+      if (scope === state.chatScope) drawChat();
+      return false;
+    }
+    if (scope === state.chatScope) {
+      state.chat.messages.push({ role: "user", text: message, at: isoLocal(new Date()), confirm: null });
+      state.chat.running = true;
+      state.chatKey = "";
+      drawChat();
+      scrollChat();
+      scheduleChatPoll();
+    }
+    return true;
+  }
+  function bindChat() {
+    const input = $("#chat-input");
+    $("#chat-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const text = input.value;
+      if (!text.trim() || state.chat.running) return;
+      const scope = state.chatScope;
+      const ok = await sendChat(scope, text);
+      if (ok) { input.value = ""; state.drafts[scope] = ""; saveDrafts(); autoGrow(); }
+    };
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && !isMobile()) { ev.preventDefault(); $("#chat-form").requestSubmit(); }
+    });
+    const autoGrow = () => { input.style.height = "auto"; input.style.height = Math.min(200, input.scrollHeight + 2) + "px"; };
+    input.addEventListener("input", () => { state.drafts[state.chatScope] = input.value; saveDrafts(); autoGrow(); });
+    $("#chat-reset").onclick = (ev) => confirmInline(ev.currentTarget, "Start a new conversation? Claude forgets this one.", async () => {
+      try {
+        await POST("/api/chat/" + encodeURIComponent(state.chatScope) + "/reset");
+        state.chat = { messages: [], running: false }; state.chatKey = "";
+        drawChat();
+        toast("New conversation started.", "ok");
+      } catch (e) { toast(e.status === 409 ? "Can't reset while Claude is working." : e.message); }
+    }, { yes: "Reset" });
+    $("#chat-toggle").onclick = toggleChat;
+    $("#chat-fab").onclick = openChat;
+    $("#chat-close").onclick = closeChat;
+  }
+
+  // ---------- boot ----------
+  function boot() {
+    if (lsGet("la-chat-closed") === "1") document.body.classList.add("chat-closed");
+    $("#chat-toggle").setAttribute("aria-expanded", document.body.classList.contains("chat-closed") ? "false" : "true");
+    bindChat();
+    state.chatScope = null;
+    window.addEventListener("hashchange", route);
+    GET("/api/channel").then((c) => {
+      state.channel = c;
+      document.title = c.name + " · Reelsmith";
+      const b = $("#brand-name"); if (b) b.textContent = c.name;
+      const h = $("#brand-handle"); if (h) h.textContent = c.handle || "";
+      const back = $("#hub-link"); if (back && c.hub) { back.href = c.hub; back.hidden = false; }
+      document.body.classList.toggle("no-share", !c.share);
+    }).catch(() => {});
+    loadEpisodes().catch((e) => toast(e.message)).finally(() => {
+      const r = parseRoute();
+      setChatScope(r.view === "episode" ? r.id : "global");
+      route();
+    });
+    setInterval(pollEpisodes, 10000);
+    // light background refresh of chat (other tab or terminal may have changed it)
+    setInterval(() => { if (!state.chat.running && !document.hidden) loadChat(); }, 15000);
+  }
+  boot();
+})();

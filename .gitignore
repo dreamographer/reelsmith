@@ -1,0 +1,22 @@
+# keys: never committed
+.env
+.env.*
+!.env.example
+channels/*/.env
+
+# channels are data, not product: identity, settings, topics, episodes, post kits, dashboard state
+channels/*
+!channels/README.md
+
+# local environment and caches
+.venv/
+.cache/
+.current-channel
+__pycache__/
+*.pyc
+node_modules/
+.DS_Store
+Thumbs.db
+
+# built on macOS only (optional share menu)
+tools/bin/

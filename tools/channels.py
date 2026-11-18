@@ -1,0 +1,141 @@
+"""Channels: list them, create one from channel-template/, check the machine's integrations. Used by hub.py and reel.py.
+
+A channel is a folder channels/<slug>/ with its own channel.json, CHANNEL.md (identity and rules), settings.json,
+.env (its keys), topics/, brand/ (its own overrides), episodes eNNN-.../ and dashboard-data/. Nothing in it is in git.
+"""
+import datetime as dt
+import json
+import os
+import pathlib
+import re
+import shutil
+import socket
+import subprocess
+import unicodedata
+
+ENGINE = pathlib.Path(__file__).resolve().parent.parent
+CHANNELS = ENGINE / "channels"
+TEMPLATE = ENGINE / "channel-template"
+FIRST_PORT = 8781
+
+
+def slugify(s):
+    s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode()
+    s = re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+    return s[:40] or "channel"
+
+
+def read(slug):
+    try:
+        d = json.loads((CHANNELS / slug / "channel.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    d["slug"] = slug
+    return d
+
+
+def all_channels():
+    if not CHANNELS.is_dir():
+        return []
+    out = [read(p.name) for p in sorted(CHANNELS.iterdir()) if (p / "channel.json").is_file()]
+    return [c for c in out if c]
+
+
+def port_free(port):
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def next_port():
+    used = {c.get("port") for c in all_channels()}
+    p = FIRST_PORT
+    while p in used:
+        p += 1
+    return p
+
+
+def create(name, handle="", language="", language_code="", niche="", about=""):
+    """New channel folder from the template. Returns its channel.json content."""
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("a channel needs a name")
+    slug = slugify(handle.lstrip("@") or name)
+    base, k = slug, 2
+    while (CHANNELS / slug).exists():
+        slug, k = f"{base}-{k}", k + 1
+    d = CHANNELS / slug
+    shutil.copytree(TEMPLATE, d)
+    info = {"name": name, "handle": handle.strip(), "language": language.strip() or "English",
+            "language_code": (language_code.strip() or "en").lower(), "niche": niche.strip(), "about": about.strip(),
+            "port": next_port(), "autostart": True, "setup": "draft",
+            "created_at": dt.datetime.now().astimezone().isoformat(timespec="seconds")}
+    (d / "channel.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
+    md = (d / "CHANNEL.md").read_text(encoding="utf-8")
+    for k_, v in (("{{NAME}}", name), ("{{HANDLE}}", handle or "(not set)"), ("{{LANGUAGE}}", info["language"]),
+                  ("{{LANGUAGE_CODE}}", info["language_code"]), ("{{NICHE}}", niche or "(not set)"), ("{{ABOUT}}", about or "(not set)")):
+        md = md.replace(k_, v)
+    (d / "CHANNEL.md").write_text(md, encoding="utf-8")
+    if (d / "env.example").exists():
+        shutil.copy(d / "env.example", d / ".env")
+    info["slug"] = slug
+    return info
+
+
+def env_has(path, key):
+    """True when KEY=<something> is in an env file. The value is never returned."""
+    try:
+        for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith(key + "=") and line.split("=", 1)[1].strip().strip('"').strip("'"):
+                return True
+    except OSError:
+        pass
+    return False
+
+
+def doctor(slug=None):
+    """What is installed and connected on this machine. Booleans and short hints only; no key is ever shown."""
+    def which(n):
+        return bool(shutil.which(n))
+    moda = False
+    if which("moda"):
+        try:
+            r = subprocess.run([shutil.which("moda"), "account", "status", "--json"], capture_output=True, text=True, timeout=25)
+            moda = bool(json.loads(r.stdout or "{}").get("ok"))
+        except (subprocess.TimeoutExpired, ValueError, OSError):
+            moda = False
+    try:
+        import importlib.util as iu
+        libs = all(iu.find_spec(m) for m in ("numpy", "PIL", "scipy", "elevenlabs", "dotenv"))
+    except Exception:
+        libs = False
+    chrome = True
+    try:
+        os.environ.setdefault("REELSMITH_CHANNEL", slug or "")
+        import _paths
+        _paths.chrome()
+    except SystemExit:
+        chrome = False
+    except Exception:
+        chrome = False
+    ch = CHANNELS / slug if slug else None
+    has = lambda k: env_has(ENGINE / ".env", k) or bool(ch and env_has(ch / ".env", k))
+    checks = [
+        ("python libraries", libs, "run: python start.py   (it installs them into .venv)", True),
+        ("ffmpeg", which("ffmpeg") and which("ffprobe"), "install ffmpeg and make sure it is on PATH", True),
+        ("Chrome / Chromium / Edge", chrome, "install one, or set CHROME_PATH in .env (captions are rendered with it)", True),
+        ("Claude Code CLI", which("claude"), "install Claude Code and log in; the dashboard chat and the daily runner use it", True),
+        ("node + npx", which("node") and which("npx"), "install Node.js 20+ (only for the old explainer render)", False),
+        ("Moda CLI, logged in", moda, "install the moda CLI and log in: needed for image styles and AI clips. Code-only styles work without it", False),
+        ("ELEVENLABS_API_KEY", has("ELEVENLABS_API_KEY"), "put it in .env: needed for the narration voice", True),
+    ]
+    if slug:
+        checks += [
+            ("IG_TOKEN + IG_USER_ID", has("IG_TOKEN") and has("IG_USER_ID"), f"put both in channels/{slug}/.env: needed to post and to pull stats", False),
+            ("cloudflared", which("cloudflared"), "only for posting to Instagram from here: install Cloudflare's `cloudflared` (no account needed)", False),
+            ("TELEGRAM_BOT_TOKEN", has("TELEGRAM_BOT_TOKEN"), f"optional: approvals on the phone. A bot per channel, in channels/{slug}/.env", False),
+        ]
+    return [{"name": n, "ok": bool(ok), "hint": h, "required": req} for n, ok, h, req in checks]

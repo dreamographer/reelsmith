@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "skills": {
+    "openverse-sfx": {
+      "source": "varnan-tech/opendirectory",
+      "sourceType": "github",
+      "skillPath": "skills/openverse-sfx/SKILL.md",
+      "computedHash": "f7a36ea87dbf0415d113aea572f557e21682e2388116b01fa72ded2b1fe42af7"
+    },
+    "real-sound": {
+      "source": "leonxlnx/earshot",
+      "sourceType": "github",
+      "skillPath": "skills/real-sound/SKILL.md",
+      "computedHash": "0376c695fdcdd5d2ff0a50f6be5f21c9981e68a6bcafc8f337563cc8856e38b2"
+    }
+  }
+}

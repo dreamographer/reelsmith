@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b1426">
+<title>Reelsmith</title>
+<style>
+:root {
+  --bg: #0b1426; --panel: #111c33; --panel-2: #172442; --line: #22314f; --gold: #f2b53a;
+  --gold-dim: rgba(242,181,58,.14); --text: #eef1f6; --muted: #8b97ad; --red: #e5533d; --green: #3fb27f; --radius: 10px;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--text); font: 15px/1.5 var(--sans); }
+header { display: flex; align-items: baseline; gap: 14px; padding: 22px 28px 6px; flex-wrap: wrap; }
+h1 { margin: 0; font-size: 26px; letter-spacing: -.01em; }
+h1 span { color: var(--gold); }
+header p { margin: 0; color: var(--muted); }
+main { padding: 16px 28px 60px; max-width: 1180px; }
+h2 { font-size: 15px; margin: 26px 0 10px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+.box { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; display: flex; flex-direction: column; gap: 8px; min-height: 190px; }
+a.box { color: inherit; text-decoration: none; transition: border-color .15s, transform .15s; }
+a.box:hover, a.box:focus-visible { border-color: var(--gold); transform: translateY(-2px); outline: none; }
+.box h3 { margin: 0; font-size: 19px; overflow-wrap: anywhere; }
+.handle { color: var(--gold); font-size: 14px; }
+.meta { color: var(--muted); font-size: 13px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: auto; }
+.chip { font-size: 12px; padding: 2px 9px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.chip.on { color: #7fdcb0; border-color: rgba(63,178,127,.45); background: rgba(63,178,127,.12); }
+.chip.need { color: var(--gold); border-color: rgba(242,181,58,.4); background: var(--gold-dim); }
+.chip.off { color: #ff9d8c; border-color: rgba(229,83,61,.5); background: rgba(229,83,61,.12); }
+button, .btn { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); padding: 8px 14px; }
+button.gold { background: var(--gold); border-color: var(--gold); color: #1a1405; font-weight: 600; }
+button.small { padding: 4px 10px; font-size: 13px; }
+button:disabled { opacity: .5; cursor: default; }
+.add { border-style: dashed; align-items: center; justify-content: center; color: var(--muted); cursor: pointer; background: transparent; font-size: 16px; }
+.add:hover, .add:focus-visible { color: var(--gold); border-color: var(--gold); outline: none; }
+.add b { font-size: 34px; line-height: 1; font-weight: 400; }
+form { background: var(--panel); border: 1px solid var(--gold); border-radius: var(--radius); padding: 20px; margin-top: 16px; max-width: 720px; }
+form h3 { margin: 0 0 4px; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 14px 0; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+label.wide { grid-column: 1 / -1; }
+input, textarea { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; }
+input:focus, textarea:focus { outline: 2px solid var(--gold); outline-offset: -1px; }
+.checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; }
+.check { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 13px; }
+.check b { display: block; font-size: 14px; }
+.check .hint { color: var(--muted); }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; background: var(--muted); }
+.dot.ok { background: var(--green); } .dot.bad { background: var(--red); } .dot.opt { background: var(--gold); }
+.err { color: #ff9d8c; margin: 8px 0 0; min-height: 1.2em; }
+.empty { color: var(--muted); max-width: 640px; }
+code { background: var(--panel-2); padding: 1px 6px; border-radius: 5px; font-size: 13px; }
+@media (max-width: 600px) { header, main { padding-left: 16px; padding-right: 16px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Reel<span>smith</span></h1>
+  <p>Your channels. Each one has its own dashboard, topics, schedule and keys.</p>
+</header>
+<main>
+  <h2>Channels</h2>
+  <div class="grid" id="grid"><div class="box"><span class="meta">Loading…</span></div></div>
+  <div id="form-slot"></div>
+
+  <h2>This computer</h2>
+  <p class="meta" style="margin:-4px 0 10px">What is installed and connected. Red is needed; amber is optional. Keys are never shown. Details: <code>SETUP.md</code>.</p>
+  <div class="checks" id="checks"><div class="check"><span class="meta">Checking…</span></div></div>
+</main>
+<script>
+(function () {
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  async function api(path, body) {
+    const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "request failed");
+    return d;
+  }
+  let formOpen = false;
+
+  function boxHtml(c) {
+    const inner =
+      "<h3>" + esc(c.name) + "</h3>" +
+      (c.handle ? "<span class=\"handle\">" + esc(c.handle) + "</span>" : "") +
+      "<span class=\"meta\">" + esc([c.language, c.niche].filter(Boolean).join(" · ")) + "</span>" +
+      "<div class=\"row\">" +
+        (c.running ? "<span class=\"chip on\">running</span>" : "<span class=\"chip off\">stopped</span>") +
+        (c.setup === "draft" ? "<span class=\"chip need\">setup not finished</span>" : "") +
+        (c.needs ? "<span class=\"chip need\">" + c.needs + " need" + (c.needs === 1 ? "s" : "") + " you</span>" : "") +
+        (c.running ? "<span class=\"chip\">" + c.episodes + " episode" + (c.episodes === 1 ? "" : "s") + " · " + c.posted + " posted</span>" : "") +
+      "</div>";
+    if (c.running) return "<a class=\"box\" href=\"" + esc(c.url) + "\">" + inner + "</a>";
+    return "<div class=\"box\">" + inner + "<div class=\"row\" style=\"margin-top:6px\"><button class=\"small gold\" data-start=\"" + esc(c.slug) + "\">Start dashboard</button></div></div>";
+  }
+
+  async function load() {
+    let list = [];
+    try { list = await api("/api/channels"); } catch (e) { $("#grid").innerHTML = "<div class=\"box\"><span class=\"err\">" + esc(e.message) + "</span></div>"; return; }
+    $("#grid").innerHTML = list.map(boxHtml).join("") +
+      "<button class=\"box add\" id=\"add\" type=\"button\"><b>+</b>Add a channel</button>";
+    if (!list.length && !formOpen) openForm();
+    $("#add").onclick = openForm;
+    document.querySelectorAll("[data-start]").forEach((b) => {
+      b.onclick = async () => { b.disabled = true; b.textContent = "Starting…"; try { await api("/api/channels/" + b.dataset.start + "/start", {}); } catch (e) { alertInline(b, e.message); } load(); };
+    });
+  }
+  function alertInline(el, msg) { const p = document.createElement("p"); p.className = "err"; p.textContent = msg; el.parentNode.appendChild(p); }
+
+  function openForm() {
+    formOpen = true;
+    $("#form-slot").innerHTML =
+      "<form id=\"new\"><h3>Add a channel</h3>" +
+      "<p class=\"meta\">This makes the channel's folder and dashboard. The details (who watches, how stories are told, voice, keys) are filled in with Claude in the channel's chat afterwards.</p>" +
+      "<div class=\"fields\">" +
+        "<label>Channel name<input name=\"name\" required maxlength=\"60\" placeholder=\"e.g. Hindu Puranam\"></label>" +
+        "<label>Instagram handle<input name=\"handle\" maxlength=\"40\" placeholder=\"@yourchannel\"></label>" +
+        "<label>Language of the videos<input name=\"language\" maxlength=\"30\" placeholder=\"Malayalam\"></label>" +
+        "<label>Language code<input name=\"language_code\" maxlength=\"5\" placeholder=\"ml\"></label>" +
+        "<label class=\"wide\">What it is about<input name=\"niche\" maxlength=\"120\" placeholder=\"e.g. purana and temple-legend stories\"></label>" +
+      "</div>" +
+      "<div class=\"row\"><button class=\"gold\" type=\"submit\">Create channel</button><button type=\"button\" id=\"cancel\">Cancel</button></div>" +
+      "<p class=\"err\" id=\"form-err\" role=\"alert\"></p></form>";
+    $("#new input").focus();
+    $("#cancel").onclick = () => { formOpen = false; $("#form-slot").innerHTML = ""; };
+    $("#new").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const f = ev.target, btn = f.querySelector("button[type=submit]");
+      const body = Object.fromEntries(new FormData(f).entries());
+      btn.disabled = true; btn.textContent = "Creating…";
+      try {
+        const c = await api("/api/channels", body);
+        formOpen = false; $("#form-slot").innerHTML = "";
+        await load();
+        if (c.running) location.href = c.url;
+      } catch (e) { $("#form-err").textContent = e.message; btn.disabled = false; btn.textContent = "Create channel"; }
+    };
+  }
+
+  async function doctor() {
+    try {
+      const list = await api("/api/doctor");
+      $("#checks").innerHTML = list.map((c) =>
+        "<div class=\"check\"><b><span class=\"dot " + (c.ok ? "ok" : c.required ? "bad" : "opt") + "\"></span>" + esc(c.name) + "</b>" +
+        (c.ok ? "<span class=\"hint\">ready</span>" : "<span class=\"hint\">" + esc(c.hint) + "</span>") + "</div>").join("");
+    } catch (e) { $("#checks").innerHTML = "<div class=\"check\"><span class=\"err\">" + esc(e.message) + "</span></div>"; }
+  }
+
+  load(); doctor();
+  setInterval(() => { if (!formOpen && document.visibilityState === "visible") load(); }, 15000);
+})();
+</script>
+</body>
+</html>

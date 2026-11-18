@@ -1,0 +1,313 @@
+"""Publish the next approved reel to the channel's Instagram account: at most one post per day.
+
+usage: python tools/ig_publish.py [--dry] [--auto] [--episode eNNN-slug [--manual]]
+  --dry      show what would be posted, post nothing
+  --auto     the daily scheduled run: posts only if nothing was posted today and logs to
+             dashboard-data/publish.log
+  --episode  post this episode instead of the next in the queue (still needs an approved video)
+  --manual   the dashboard Publish button: the owner clicked, so skip the 1-per-day limit and publish.hold
+
+Only reels the owner approved are ever posted: status.json video_review.state == "approved", not rejected,
+not posted, not on hold (status.publish.hold = true). Queue order: a `today` item whose post_by has not passed
+first (earliest post_by), then settings.json publish.queue order if set, then episode number.
+Posts: final_video (the -ig.mp4) + caption.txt as the caption, then first-comment.txt as the first comment.
+The video is offered to Instagram through a temporary Cloudflare quick tunnel (needs the `cloudflared` program). Then it sets posted_at and ig_url,
+adds history "posted:api", and runs tools/cleanup.py like the dashboard does.
+Token: IG_TOKEN and IG_USER_ID in the channel .env (needs instagram_content_publish and
+instagram_manage_comments). Never printed.
+"""
+import datetime as dt
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+from _paths import CHANNEL as ROOT, ENGINE, PY, brand, exe, load_env, thumb, trash  # noqa: F401
+load_env()
+API = "https://graph.facebook.com/v27.0"
+RUPLOAD = "https://rupload.facebook.com/ig-api-upload/v27.0"
+IG_ID = os.environ.get("IG_USER_ID", "")   # the channel's Instagram account id, in the channel .env
+IST = dt.datetime.now().astimezone().tzinfo   # this computer's time zone
+LOG = ROOT / "dashboard-data" / "publish.log"
+
+
+def log(msg):
+    line = f"{dt.datetime.now(IST).isoformat(timespec='seconds')} {msg}"
+    print(line)
+    LOG.parent.mkdir(exist_ok=True)
+    with LOG.open("a") as f:
+        f.write(line + "\n")
+
+
+def call(method, path, data=None, base=API, headers=None, body=None):
+    url = f"{base}/{path}"
+    hdr = {"Authorization": f"OAuth {os.environ['IG_TOKEN']}", **(headers or {})}
+    if data is not None:
+        body = urllib.parse.urlencode(data).encode()
+    req = urllib.request.Request(url, data=body, method=method, headers=hdr)
+    try:
+        with urllib.request.urlopen(req, timeout=600) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raw = e.read()
+        try:
+            j = json.loads(raw)
+            err = j.get("error") or j.get("debug_info") or {}
+        except Exception:
+            err = {"message": raw[:300].decode("utf-8", "replace")}
+        raise RuntimeError(f"HTTP {e.code}: {err.get('message', 'error')} ({err.get('type') or ''} code {err.get('code')}, "
+                           f"subcode {err.get('error_subcode')})") from None
+
+
+def load(ep):
+    return json.loads((ROOT / ep / "status.json").read_text())
+
+
+def save(ep, st):
+    p = ROOT / ep / "status.json"
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(st, ensure_ascii=False, indent=2))
+    tmp.replace(p)
+
+
+def eligible(ep, manual=False):
+    """Return (ok, reason)."""
+    try:
+        st = load(ep)
+    except FileNotFoundError:
+        return False, "no status.json"
+    if st.get("posted_at"):
+        return False, "already posted"
+    if st.get("rejected"):
+        return False, "rejected"
+    if (st.get("video_review") or {}).get("state") != "approved":
+        return False, "video not approved"
+    if (st.get("publish") or {}).get("hold") and not manual:
+        return False, "on hold"
+    vid = st.get("final_video")
+    if not vid or not (ROOT / ep / vid).is_file():
+        return False, "final video file missing"
+    if not (ROOT / ep / "caption.txt").is_file():
+        return False, "caption.txt missing"
+    return True, "ready"
+
+
+def queue():
+    eps = sorted(p.parent.name for p in ROOT.glob("e[0-9][0-9][0-9]-*/status.json"))
+    ready = [e for e in eps if eligible(e)[0]]
+    try:
+        order = json.loads((ROOT / "settings.json").read_text()).get("publish", {}).get("queue") or []
+    except Exception:
+        order = []
+    today = dt.datetime.now(IST).date().isoformat()
+
+    def key(e):
+        t = json.loads((ROOT / e / "topic.json").read_text()) if (ROOT / e / "topic.json").exists() else {}
+        pb = t.get("post_by")
+        urgent = 0 if (pb and pb >= today) else 1
+        return (urgent, pb or "9999", order.index(e) if e in order else len(order), e)
+    return sorted(ready, key=key)
+
+
+def posted_today():
+    today = dt.datetime.now(IST).date()
+    for p in ROOT.glob("e[0-9][0-9][0-9]-*/status.json"):
+        pa = json.loads(p.read_text()).get("posted_at")
+        if pa and dt.datetime.fromisoformat(pa).astimezone(IST).date() == today:
+            return p.parent.name
+    return None
+
+
+CLOUDFLARED = exe("cloudflared")
+
+
+class TempLink:
+    """Serve ONE file at a random path through a temporary Cloudflare quick tunnel, so Instagram can fetch it by URL.
+    (Instagram's direct/resumable upload fails with ProcessingFailedError for reels over ~40 s; fetching by video_url
+    works.) The file never leaves this computer except to Instagram; the tunnel closes as soon as publishing ends."""
+
+    def __init__(self, path):
+        import http.server
+        import secrets
+        import shutil as _sh
+        import tempfile
+        import threading
+        self.dir = pathlib.Path(tempfile.mkdtemp(prefix="iglink-"))
+        self.name = secrets.token_urlsafe(24) + ".mp4"
+        try:
+            (self.dir / self.name).symlink_to(pathlib.Path(path).resolve())
+        except OSError:                          # Windows without the symlink right: use a copy
+            _sh.copyfile(path, self.dir / self.name)
+        d = str(self.dir)
+
+        class H(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *a, **k):
+                super().__init__(*a, directory=d, **k)
+
+            def list_directory(self, path):  # never list
+                self.send_error(404)
+
+            def log_message(self, *a):
+                pass
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.proc = subprocess.Popen([CLOUDFLARED, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{self.port}"],
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.base = None
+        t0 = time.time()
+        import re
+        while time.time() - t0 < 60 and self.base is None:
+            line = self.proc.stdout.readline()
+            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line or "")
+            if m:
+                self.base = m.group(0)
+        if not self.base:
+            self.close()
+            raise RuntimeError("cloudflared tunnel did not start")
+        threading.Thread(target=lambda: [None for _ in self.proc.stdout], daemon=True).start()  # drain output
+        self.url = f"{self.base}/{self.name}"
+        # Readiness: this computer's own DNS can lag (negative cache) behind public DNS for a brand-new hostname, while
+        # Instagram resolves through public DNS. Ask Cloudflare's DoH for the address, then fetch through it.
+        host = self.base.split("//", 1)[1]
+        for _ in range(45):
+            try:
+                q = urllib.request.Request(f"https://cloudflare-dns.com/dns-query?name={host}&type=A",
+                                           headers={"accept": "application/dns-json"})
+                ips = [x["data"] for x in json.load(urllib.request.urlopen(q, timeout=10)).get("Answer", []) if x.get("type") == 1]
+                if ips:
+                    r = subprocess.run([exe("curl"), "-s", "-o", os.devnull, "-w", "%{http_code}", "-m", "15", "-I",
+                                        "--resolve", f"{host}:443:{ips[0]}", self.url], capture_output=True, text=True)
+                    if r.stdout.strip() == "200":
+                        return
+            except Exception:
+                pass
+            time.sleep(2)
+        self.close()
+        raise RuntimeError("tunnel link did not become reachable")
+
+    def close(self):
+        try:
+            self.proc.terminate()
+        except Exception:
+            pass
+        try:
+            self.httpd.shutdown()
+        except Exception:
+            pass
+        import shutil as _sh
+        _sh.rmtree(self.dir, ignore_errors=True)
+
+
+def publish(ep):
+    st = load(ep)
+    src = ROOT / ep / st["final_video"]
+    # Instagram-compliant copy (error 2207077 = Meta fetched the file but rejected its encoding): H.264 High, closed
+    # GOP every 2 s, constant 30 fps, ~9 Mbps, yuv420p, AAC 48 kHz stereo, moov at the start, no edit lists.
+    video = ROOT / "dashboard-data" / f"ig-upload-{ep}.mp4"
+    log(f"{ep}: preparing the Instagram copy")
+    subprocess.run([exe("ffmpeg"), "-y", "-loglevel", "error", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0",
+                    "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p",
+                    "-r", "30", "-fps_mode", "cfr", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0", "-flags", "+cgop",
+                    "-b:v", "9M", "-maxrate", "10M", "-bufsize", "18M",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+                    "-movflags", "+faststart", "-use_editlist", "0", str(video)], check=True)
+    caption = (ROOT / ep / "caption.txt").read_text().strip()
+    comment_f = ROOT / ep / "first-comment.txt"
+    comment = comment_f.read_text().strip() if comment_f.exists() else ""
+    topic = json.loads((ROOT / ep / "topic.json").read_text()) if (ROOT / ep / "topic.json").exists() else {}
+    ai = topic.get("format") == "purana" or (ROOT / ep / "storyboard").is_dir()
+    log(f"{ep}: opening a temporary link for Instagram ({video.stat().st_size / 1e6:.1f} MB)")
+    link = TempLink(video)
+    try:
+        params = {"media_type": "REELS", "video_url": link.url, "caption": caption, "share_to_feed": "true",
+                  "thumb_offset": "0"}
+        if ai:
+            params["is_ai_generated"] = "true"  # Instagram's "AI info" label, set automatically
+        try:
+            c = call("POST", f"{IG_ID}/media", params)
+        except RuntimeError as e:
+            if ai and "is_ai_generated" in str(e):
+                log(f"{ep}: AI label not accepted by the API ({e}); posting without it, add it in the app")
+                params.pop("is_ai_generated")
+                ai = False
+                c = call("POST", f"{IG_ID}/media", params)
+            else:
+                raise
+        cid = c["id"]
+        log(f"{ep}: Instagram is fetching and processing the video")
+        for _ in range(90):  # up to ~15 min
+            s_ = call("GET", f"{cid}?fields=status_code,status")
+            if s_.get("status_code") == "FINISHED":
+                break
+            if s_.get("status_code") in ("ERROR", "EXPIRED"):
+                raise RuntimeError(f"processing failed: {s_.get('status')}")
+            time.sleep(10)
+        else:
+            raise RuntimeError("processing timed out")
+    finally:
+        link.close()
+        video.unlink(missing_ok=True)
+    m = call("POST", f"{IG_ID}/media_publish", {"creation_id": cid})
+    mid = m["id"]
+    permalink = call("GET", f"{mid}?fields=permalink").get("permalink")
+    now = dt.datetime.now(IST).isoformat(timespec="seconds")
+    st = load(ep)
+    st["posted_at"], st["ig_url"] = now, permalink
+    if ai:
+        st["ai_label"] = "set via API"
+    st.setdefault("history", []).append({"at": now, "event": "posted:api", "note": permalink or mid})
+    save(ep, st)
+    log(f"{ep}: POSTED {permalink}" + (" (AI label set)" if ai else ""))
+    if comment:
+        try:
+            call("POST", f"{mid}/comments", {"message": comment})
+            log(f"{ep}: first comment posted (pin it in the app)")
+        except RuntimeError as e:
+            log(f"{ep}: first comment failed: {e}")
+    r = subprocess.run([sys.executable, str(ENGINE / "tools/cleanup.py"), ep], cwd=ROOT, capture_output=True, text=True)
+    log(f"{ep}: cleanup {'ok' if r.returncode == 0 else 'failed'}")
+    return permalink
+
+
+def main(args):
+    dry, auto, manual = "--dry" in args, "--auto" in args, "--manual" in args and "--episode" in args
+    ep = args[args.index("--episode") + 1] if "--episode" in args else None
+    if not os.environ.get("IG_TOKEN") or not IG_ID:
+        log("IG_TOKEN or IG_USER_ID missing in the channel .env")
+        return 2
+    done = posted_today()
+    if done and not dry and not manual:
+        log(f"skip: already posted today ({done}); 1 post per day")
+        return 0
+    if ep:
+        ok, why = eligible(ep, manual)
+        if not ok:
+            log(f"skip: {ep} {why}")
+            return 1
+    else:
+        q = queue()
+        print("queue: " + (", ".join(q) if q else "(empty)"))
+        if not q:
+            log("skip: nothing approved to post (approve a video in the dashboard)")
+            return 0
+        ep = q[0]
+    if dry:
+        print(f"would post {ep}: {load(ep)['final_video']}" + (f" (note: {done} already posted today)" if done else ""))
+        return 0
+    try:
+        publish(ep)
+        return 0
+    except Exception as e:
+        log(f"{ep}: FAILED {e}")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

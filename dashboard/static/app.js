@@ -580,40 +580,81 @@
   }
 
   // ---------- topics ----------
+  // ---------- topics: what is made next (the queue) on top, then every idea as a compact row that opens for detail ----------
+  function topicDays(t) { return t.post_by ? Math.ceil((new Date(t.post_by + "T23:59:00") - new Date()) / 86400000) : null; }
+  function topicDue(t) {
+    const d = topicDays(t);
+    if (d == null) return "";
+    const day = new Date(t.post_by + "T12:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+    return "<span class=\"pill " + (d <= 7 ? "ready" : "making") + "\">Post by " + esc(day) + (d < 0 ? ", date passed" : d === 0 ? ", today" : ", " + d + " day" + (d === 1 ? "" : "s") + " left") + "</span>";
+  }
   async function renderTopics() {
     const data = await GET("/api/topics");
     const items = (data && data.items) || [];
-    const order = { queued: 0, new: 1, picked: 2, skipped: 3 };
-    items.sort((a, b) => (order[a.status] || 0) - (order[b.status] || 0) || (a.status === "queued" ? (a.queue_rank || 99) - (b.queue_rank || 99) : 0) || ((b.scores && b.scores.total) || 0) - ((a.scores && a.scores.total) || 0));
     let rs = null, cfg = null, sty = null;
     try { rs = await GET("/api/runner/status"); } catch (e) { /* older server */ }
     try { cfg = await GET("/api/settings"); sty = state.styles || (state.styles = await GET("/api/styles")); } catch (e) { /* older server */ }
-    let html = "<div class=\"page-head\"><h1>Topics</h1><div class=\"btn-row\"><a class=\"btn\" href=\"#/board\">Back to board</a></div></div>" +
-      "<p class=\"muted small\">Shortlist " + (data && data.generated_at ? "scored " + esc(fmtDate(data.generated_at)) : "not made yet") +
-      (data && data.candidates_at ? " · candidates fetched " + esc(fmtDate(data.candidates_at)) : "") + "</p>";
-    if (!items.length) {
-      html += "<div class=\"empty\">No shortlist yet. Go to the <a href=\"#/board\">Board</a> and press <b>Find topics</b>.</div>";
-      setMain(html); return;
-    }
+    const by = (st) => items.filter((t) => (t.status || "new") === st);
+    const queue = by("queued").sort((a, b) => (a.queue_rank || 99) - (b.queue_rank || 99));
+    const groups = { new: by("new"), picked: by("picked"), skipped: by("skipped") };
+    const f = groups[state.topicFilter] ? state.topicFilter : "new";
+    const sort = state.topicSort || "score";
+    const list = groups[f].slice().sort((a, b) => sort === "date"
+      ? (topicDays(a) == null ? 9999 : topicDays(a)) - (topicDays(b) == null ? 9999 : topicDays(b)) || ((b.scores || {}).total || 0) - ((a.scores || {}).total || 0)
+      : ((b.scores || {}).total || 0) - ((a.scores || {}).total || 0));
+
+    let html = "<div class=\"page-head\"><div><h1>Topics</h1><p class=\"lede\">Queue the stories you want made. The top of the queue is made next.</p></div>" +
+      "<div class=\"btn-row\"><span id=\"find-wrap\"><button class=\"btn btn-gold\" id=\"find-topics\" type=\"button\">Find topics</button></span></div></div>" +
+      "<div id=\"find-status\"></div>";
+
+    // 1. Up next: the queue, with what the runner will do and when
     if (rs) {
-      html += "<section class=\"panel gate\"><h2>Daily runner " + (rs.enabled ? "<span class=\"chip green\">on</span>" : "<span class=\"chip\">off</span>") + "</h2>" +
-        "<p class=\"small\">Every day at <b>" + esc(rs.time) + "</b> the runner takes the <b>top</b> topic below, " +
-        (rs.style && rs.style !== "ask" ? "uses the art style <b>" + esc(rs.style) + "</b>, " : "asks you to choose the art style, then ") +
-        "writes the script and makes the storyboard, and notifies you. " +
-        "Approving the storyboard makes the video; approving the video publishes it. It waits while " + esc(rs.max_open) + " storyboards are still open." +
-        (rs.last_run ? " Last run: " + esc(rs.last_run) + "." : "") + "</p>" +
-        (rs.queue.length ? "<ol class=\"queue-list\">" + rs.queue.map((q) => "<li>" + esc(q.title) + (q.post_by ? " <span class=\"chip red\">post by " + esc(q.post_by) + "</span>" : "") + "</li>").join("") + "</ol>"
-          : "<p class=\"muted small\">Queue is empty: press <b>Add to queue</b> on topics, in the order you want them made.</p>") +
-        "<div class=\"btn-row\"><span id=\"run-now-wrap\"><button class=\"btn btn-small\" type=\"button\" id=\"run-now\"" + (rs.queue.length ? "" : " disabled") + ">Start the next one now</button></span></div>" +
-        (cfg && sty ? scheduleFormHtml(rs, cfg, sty) : "") + "</section>";
+      const pub = (cfg && cfg.publish) || {};
+      const styleName = rs.style && rs.style !== "ask" ? ((sty && (sty.styles || []).find((s) => s.id === rs.style)) || {}).label || rs.style : null;
+      const when = rs.enabled
+        ? "Every day at <b>" + esc(rs.time) + "</b> the top topic is made" + (styleName ? " in <b>" + esc(styleName) + "</b>." : ", after you choose its art style.")
+        : "The daily runner is <b>off</b>. Topics are made only when you start one.";
+      html += "<section class=\"panel upnext\"><div class=\"box-head\"><h2>Up next <span class=\"muted\">" + queue.length + "</span></h2>" +
+        "<span id=\"run-now-wrap\"><button class=\"btn btn-small" + (queue.length ? " btn-gold" : "") + "\" type=\"button\" id=\"run-now\"" + (queue.length ? "" : " disabled") + ">Start the next one now</button></span></div>" +
+        (queue.length ? "<ol class=\"q-list\">" + queue.map((t, i) =>
+          "<li class=\"q-row\"><span class=\"q-n\">" + (i + 1) + "</span><span class=\"q-title\"><b>" + esc(t.title) + "</b>" + topicDue(t) + "</span>" +
+          "<span class=\"q-act\"><button class=\"round-btn\" type=\"button\" data-queue=\"up:" + esc(t.id) + "\" aria-label=\"Move up\" title=\"Move up\"" + (i === 0 ? " disabled" : "") + ">↑</button>" +
+          "<button class=\"round-btn\" type=\"button\" data-queue=\"down:" + esc(t.id) + "\" aria-label=\"Move down\" title=\"Move down\"" + (i === queue.length - 1 ? " disabled" : "") + ">↓</button>" +
+          "<button class=\"btn btn-small btn-ghost\" type=\"button\" data-queue=\"remove:" + esc(t.id) + "\">Remove</button></span></li>").join("") + "</ol>"
+          : "<p class=\"muted\" style=\"margin:4px 0 0\">Nothing is queued. Press <b>Add to queue</b> on a topic below.</p>") +
+        "<details class=\"sched\"" + (state.schedOpen ? " open" : "") + " id=\"sched\"><summary><span>" + when +
+          " <span class=\"muted\">Posting: " + (pub.enabled ? "one approved reel a day at " + esc(pub.time || "20:30") : "by hand") + ".</span></span><span class=\"btn btn-small btn-ghost\">Change schedule</span></summary>" +
+          (cfg && sty ? scheduleFormHtml(rs, cfg, sty) : "") + "</details></section>";
     }
-    html += "<div class=\"topics\">" + items.map(topicHtml).join("") + "</div>";
-    setMain(html);
+
+    // 2. Every idea, compact; a row opens for the story, the timing and the scores
+    if (!items.length) {
+      html += "<div class=\"empty\" style=\"margin-top:14px\">No topics yet. Press <b>Find topics</b>, or ask Claude in the chat to research some for this channel.</div>";
+      setMain(html);
+    } else {
+      html += "<div class=\"list-bar\"><h2>Ideas</h2>" +
+        "<div class=\"seg\">" + [["new", "Suggested"], ["picked", "Made"], ["skipped", "Skipped"]].map(([k, l]) =>
+          "<button type=\"button\" data-tfilter=\"" + k + "\" class=\"" + (k === f ? "on" : "") + "\">" + l + " " + groups[k].length + "</button>").join("") + "</div>" +
+        "<div class=\"seg\">" + [["score", "Best first"], ["date", "Soonest date first"]].map(([k, l]) =>
+          "<button type=\"button\" data-tsort=\"" + k + "\" class=\"" + (k === sort ? "on" : "") + "\">" + l + "</button>").join("") + "</div></div>" +
+        (list.length ? "<section class=\"t-list\">" + list.map(topicHtml).join("") + "</section>"
+          : "<div class=\"empty\">" + (f === "new" ? "Every suggestion is queued, made or skipped. Press <b>Find topics</b> for more." : "Nothing here yet.") + "</div>") +
+        "<p class=\"muted small\" style=\"margin-top:12px\">Shortlist " + (data.generated_at ? "scored " + esc(fmtDate(data.generated_at)) : "not scored yet") + ".</p>";
+      setMain(html);
+    }
+    $("#find-topics").onclick = findTopics;
+    const running = Object.keys(state.jobPollers).map((id) => state.jobCache[id]).find((j) => j && j.action === "scout_fetch");
+    if (running) showFindStatus(running);
+    $$("[data-tfilter]").forEach((b) => { b.onclick = () => { state.topicFilter = b.dataset.tfilter; renderTopics(); }; });
+    $$("[data-tsort]").forEach((b) => { b.onclick = () => { state.topicSort = b.dataset.tsort; renderTopics(); }; });
+    const sd = $("#sched");
+    if (sd) sd.ontoggle = () => { state.schedOpen = sd.open; };
     $$("[data-queue]").forEach((b) => {
-      b.onclick = async () => {
+      b.onclick = async (ev) => {
+        ev.preventDefault();
         const [op, id] = b.dataset.queue.split(":");
         b.disabled = true;
-        try { await POST("/api/topics/queue", { id, op }); renderTopics(); } catch (e) { toast(e.message); b.disabled = false; }
+        try { await POST("/api/topics/queue", { id, op }); if (op === "add") toast("Added to the queue.", "ok"); renderTopics(); } catch (e) { toast(e.message); b.disabled = false; }
       };
     });
     const sf = $("#sched-save");
@@ -624,75 +665,60 @@
           runner: { time: $("#sched-time").value, enabled: $("#sched-on").checked, style: $("#sched-style").value },
           publish: { time: $("#pub-time").value, enabled: $("#pub-on").checked },
         });
+        state.schedOpen = false;
         toast("Schedule saved.", "ok"); renderTopics();
       } catch (e) { toast(e.message); sf.disabled = false; }
     };
     const rn = $("#run-now");
-    if (rn) rn.onclick = (ev) => confirmInline(ev.currentTarget, "Start the top queued topic now (script + storyboard)?", async () => {
-      try { const r = await POST("/api/runner/run", {}); toast(r.started ? "Started " + r.started + ". You'll be notified when the storyboard is ready." : "Nothing started (see runner log).", "ok"); renderTopics(); }
+    if (rn) rn.onclick = (ev) => confirmInline(ev.currentTarget, "Start the top queued topic now?", async () => {
+      try { const r = await POST("/api/runner/run", {}); toast(r.started ? "Started. Choose its art style when it asks." : "Nothing started (see the runner log).", "ok"); renderTopics(); }
       catch (e) { toast(e.message); }
     }, { yes: "Start", calm: true });
-    $$("[data-pick]").forEach((b) => { b.onclick = () => pickTopic(b.dataset.pick, b); });
-    $$("[data-skip]").forEach((b) => { b.onclick = () => skipTopic(b.dataset.skip, b); });
+    $$("[data-pick]").forEach((b) => { b.onclick = (ev) => { ev.preventDefault(); pickTopic(b.dataset.pick, b); }; });
+    $$("[data-skip]").forEach((b) => { b.onclick = (ev) => { ev.preventDefault(); skipTopic(b.dataset.skip, b); }; });
   }
-  // Schedule (founder, 18 Nov 2026): runner time + art style, and the daily Instagram post time, set from the dashboard.
   function scheduleFormHtml(rs, cfg, sty) {
     const pub = cfg.publish || {};
     const opts = [["ask", "Ask me each time"]].concat((sty.styles || []).filter((s) => s.available || s.id === rs.style).map((s) => [s.id, s.label]));
-    return "<details class=\"sched\" open><summary><b>Schedule</b> <span class=\"muted small\">this computer\'s time, 24-hour</span></summary>" +
-      "<div class=\"sched-grid\">" +
-        "<label>Topic and storyboard at<input type=\"time\" id=\"sched-time\" value=\"" + esc(rs.time || "07:00") + "\"></label>" +
+    return "<div class=\"sched-grid\">" +
+        "<label class=\"sched-check\"><input type=\"checkbox\" id=\"sched-on\"" + (rs.enabled ? " checked" : "") + "> Make one topic every day</label>" +
+        "<label>Start at<input type=\"time\" id=\"sched-time\" value=\"" + esc(rs.time || "07:00") + "\"></label>" +
         "<label>Art style<select id=\"sched-style\">" + opts.map(([v, l]) => "<option value=\"" + esc(v) + "\"" + ((rs.style || "ask") === v ? " selected" : "") + ">" + esc(l) + "</option>").join("") + "</select></label>" +
-        "<label class=\"sched-check\"><input type=\"checkbox\" id=\"sched-on\"" + (rs.enabled ? " checked" : "") + "> Daily runner on</label>" +
-        "<label>Instagram post at<input type=\"time\" id=\"pub-time\" value=\"" + esc(pub.time || "20:30") + "\"></label>" +
-        "<label class=\"sched-check\"><input type=\"checkbox\" id=\"pub-on\"" + (pub.enabled ? " checked" : "") + "> Auto-post one approved reel a day</label>" +
+        "<label class=\"sched-check\"><input type=\"checkbox\" id=\"pub-on\"" + (pub.enabled ? " checked" : "") + "> Post one approved reel a day</label>" +
+        "<label>Post at<input type=\"time\" id=\"pub-time\" value=\"" + esc(pub.time || "20:30") + "\"></label>" +
       "</div><div class=\"btn-row\"><button class=\"btn btn-small btn-gold\" type=\"button\" id=\"sched-save\">Save schedule</button>" +
-      "<span class=\"muted small\">A new time applies from the next run; today's run is not repeated.</span></div></details>";
+      "<span class=\"muted small\">Times use this computer's clock, and the app must be running then.</span></div>";
   }
   function topicHtml(t) {
     const sc = t.scores || {};
     const keys = Object.keys(sc).filter((k) => k !== "total");
     const bars = keys.map((k) => {
       const v = Number(sc[k] || 0);
-      const label = SCORE_LABEL[k] || k;
-      return "<span class=\"lab\">" + esc(label) + "</span><span class=\"bar\"><i style=\"width:" + Math.max(0, Math.min(100, v * 10)) + "%\"></i></span><span class=\"val\">" + esc(sc[k] == null ? "–" : sc[k]) + "</span>";
+      return "<span class=\"lab\">" + esc(SCORE_LABEL[k] || k) + "</span><span class=\"bar\"><i style=\"width:" + Math.max(0, Math.min(100, v * 10)) + "%\"></i></span><span class=\"val\">" + esc(sc[k] == null ? "–" : sc[k]) + "</span>";
     }).join("");
-    const srcs = (t.sources || []).map((s) => "<a href=\"" + esc(safeUrl(s.url)) + "\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"chip\">" + esc(s.name || s.url) + " ↗</a>").join("");
+    const srcs = (t.sources || []).map((s) => "<a href=\"" + esc(safeUrl(s.url)) + "\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"chip\">" + esc(s.name || s.url) + "</a>").join("");
     let actions;
     if (t.status === "picked") {
-      actions = "<span class=\"chip green\">Picked</span>" + (t.episode_id ? " <a class=\"btn btn-small\" href=\"" + epLink(t.episode_id) + "\">Open " + esc(t.episode_id.slice(0, 4)) + " →</a>" : "");
+      actions = t.episode_id ? "<a class=\"btn btn-small\" href=\"" + epLink(t.episode_id) + "\">Open episode " + esc(t.episode_id.slice(0, 4)) + "</a>" : "";
     } else if (t.status === "skipped") {
-      actions = "<span class=\"chip\">Skipped</span> <button class=\"btn btn-small btn-ghost\" type=\"button\" data-pick=\"" + esc(t.id) + "\">Pick anyway</button>";
-    } else if (t.status === "queued") {
-      actions = "<span class=\"chip gold\">#" + esc(t.queue_rank) + " in queue</span>" +
-        "<button class=\"btn btn-small\" type=\"button\" data-queue=\"up:" + esc(t.id) + "\" title=\"Move up\">↑</button>" +
-        "<button class=\"btn btn-small\" type=\"button\" data-queue=\"down:" + esc(t.id) + "\" title=\"Move down\">↓</button>" +
-        "<button class=\"btn btn-small btn-ghost\" type=\"button\" data-queue=\"remove:" + esc(t.id) + "\">Remove</button>";
+      actions = "<button class=\"btn btn-small\" type=\"button\" data-queue=\"add:" + esc(t.id) + "\">Add to queue</button>";
     } else {
-      actions = "<button class=\"btn btn-gold\" type=\"button\" data-queue=\"add:" + esc(t.id) + "\">Add to queue</button>" +
-        "<button class=\"btn\" type=\"button\" data-pick=\"" + esc(t.id) + "\">Make now</button>" +
-        "<button class=\"btn btn-ghost\" type=\"button\" data-skip=\"" + esc(t.id) + "\">Skip</button>";
+      actions = "<button class=\"btn btn-small btn-gold\" type=\"button\" data-queue=\"add:" + esc(t.id) + "\">Add to queue</button>" +
+        "<button class=\"btn btn-small btn-ghost\" type=\"button\" data-skip=\"" + esc(t.id) + "\">Skip</button>";
     }
-    return "<article class=\"panel topic" + (t.status === "skipped" ? " dim" : "") + "\">" +
-      "<div class=\"topic-top\"><h3>" + esc(t.title) + "</h3><div class=\"topic-total\" title=\"Total score\">" + esc(sc.total == null ? "–" : sc.total) + "</div></div>" +
-      ((t.pillar || t.format) ? "<div class=\"topic-tags\">" + (t.pillar ? "<span class=\"chip gold\">" + esc(PILLAR_LABEL[t.pillar] || t.pillar) + "</span>" : "") + (t.format ? " <span class=\"chip\">" + esc(FORMAT_LABEL[t.format] || t.format) + "</span>" : "") + "</div>" : "") +
-      (t.hook ? "<div class=\"topic-hook\">" + esc(t.hook) + "</div>" : "") +
-      (t.post_by ? (() => {
-        const days = Math.ceil((new Date(t.post_by + "T23:59:00+05:30") - new Date()) / 86400000);
-        const start = new Date(new Date(t.post_by + "T12:00:00+05:30").getTime() - 2 * 86400000);
-        return "<div class=\"post-by-box\"><div class=\"small\"><span class=\"chip red\">Post by " + esc(new Date(t.post_by + "T12:00:00+05:30").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })) + "</span> " +
-          (t.priority === "high" || days <= 7 ? "<span class=\"chip gold\">High priority</span> " : "") +
-          "<b>" + (days < 0 ? "date passed" : days === 0 ? "today" : days + " day" + (days === 1 ? "" : "s") + " left") + "</b>" +
-          (days > 2 ? " · start production by " + esc(start.toLocaleDateString("en-IN", { day: "numeric", month: "short" })) : "") + "</div>" +
-          (t.post_by_why ? "<p class=\"small\" style=\"margin:6px 0 0\">" + esc(t.post_by_why) + "</p>" : "") + "</div>";
-      })() : "") +
-      (t.why ? "<div class=\"topic-why\">" + esc(t.why) + "</div>" : "") +
-      (t.reach_why || t.reach_detail ? "<div class=\"topic-why small muted\"><b>IG reach:</b> " + esc(t.reach_why || "") +
-        (t.reach_detail ? " <span class=\"mono\">(" + Object.entries(t.reach_detail).map(([k, v]) => esc(k) + " " + esc(v)).join(" · ") + ")</span>" : "") +
-        (t.demand && t.demand.en_daily != null ? " <span class=\"mono\">· " + esc(t.demand.en_daily) + " wiki views/day" + (t.demand.trend ? ", trend ×" + esc(t.demand.trend) : "") + "</span>" : "") + "</div>" : "") +
-      "<div class=\"scores\">" + bars + "</div>" +
-      (srcs ? "<div class=\"sources\">" + srcs + "</div>" : "") +
-      "<div class=\"btn-row\">" + actions + "</div></article>";
+    const cat = t.pillar ? "<span class=\"chip\">" + esc(PILLAR_LABEL[t.pillar] || t.pillar) + "</span>" : "";
+    return "<details class=\"t-row" + (t.status === "skipped" ? " dim" : "") + "\"><summary>" +
+        "<span class=\"t-score\" title=\"Score out of 10\">" + esc(sc.total == null ? "–" : sc.total) + "</span>" +
+        "<span class=\"t-main\"><b>" + esc(t.title) + "</b><span class=\"t-hook\">" + esc(t.hook || "") + "</span><span class=\"t-tags\">" + cat + topicDue(t) + "</span></span>" +
+        "<span class=\"t-act\">" + actions + "</span></summary>" +
+      "<div class=\"t-more\">" +
+        (t.why ? "<div><h4>The story</h4><p>" + esc(t.why) + "</p></div>" : "") +
+        (t.post_by_why ? "<div><h4>Why the date</h4><p>" + esc(t.post_by_why) + "</p></div>" : "") +
+        (t.reach_why ? "<div><h4>Reach</h4><p>" + esc(t.reach_why) + "</p></div>" : "") +
+        "<div><h4>Scores</h4><div class=\"scores\">" + bars + "</div></div>" +
+        ((srcs || t.source_text) ? "<div><h4>Sources</h4>" + (t.source_text ? "<p>" + esc(t.source_text) + "</p>" : "") + "<div class=\"sources\">" + srcs + "</div></div>" : "") +
+        (t.status === "new" || !t.status ? "<div class=\"t-now\"><button class=\"btn btn-small\" type=\"button\" data-pick=\"" + esc(t.id) + "\">Make this one now, ahead of the queue</button></div>" : "") +
+      "</div></details>";
   }
   async function pickTopic(id, btn) {
     btn.disabled = true;

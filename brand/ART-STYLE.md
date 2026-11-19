@@ -1,6 +1,6 @@
 # ART-STYLE.md: the art styles
 
-Seven styles exist. An episode uses one, set by a one-word file `eNNN/storyboard/style.txt`. The owner chooses it in the dashboard (Storyboard tab, before the storyboard is made); the list, labels, costs and how each is produced live in `tools/art_style.py` (`STYLES`, `MODES`, `INFO`). Sample pictures for the picker: `brand/style-samples/`.
+Twelve styles exist. An episode uses one, set by a one-word file `eNNN/storyboard/style.txt`. The owner chooses it in the dashboard (Storyboard tab, before the storyboard is made); the list, labels, costs and how each is produced live in `tools/art_style.py` (`STYLES`, `MODES`, `INFO`). Sample pictures for the picker: `brand/style-samples/`.
 
 | Style | Look | Frames | Clips | Needs Moda | Episode cost (10 scenes) |
 |---|---|---|---|---|---|
@@ -9,6 +9,11 @@ Seven styles exist. An episode uses one, set by a one-word file `eNNN/storyboard
 | `code` | paper puppet: flat gouache cut-outs, every part its own layer | drawn in code, `tools/puppet.py` | rendered from the same code | no | 0 |
 | `shadow` | shadow play: dark puppet silhouettes on a lamp-lit cloth screen | drawn in code | same | no | 0 |
 | `blockprint` | hand-pulled print: four inks on cream paper, halftone mid-tones | drawn in code | same | no | 0 |
+| `papercraft` | stacked cardstock: cut edges show thickness, every sheet casts a shadow | drawn in code | same | no | 0 |
+| `stopmotion` | handmade paper stop-motion: torn edges, pale fibre rims, 12 pictures a second, jitter | drawn in code | same | no | 0 |
+| `collage` | mixed-media collage: newsprint, black-and-white photo pieces, patterned colour paper | drawn in code | same | no | 0 |
+| `origami` | folded paper: soft pastels, straight creases that catch the light | drawn in code | same | no | 0 |
+| `clay` | plasticine: rounded shapes, thumb marks, soft sheen, 12 pictures a second | drawn in code | same | no | 0 |
 | `caricature` | oil-paint look, exaggerated characters, real acting | image model | AI image-to-video | yes | about 1,100 |
 | `storybook` | warm painterly storybook, soft cel shading | image model | AI image-to-video | yes | about 1,100 |
 
@@ -109,13 +114,20 @@ Every scene is a Python module `storyboard/code/sNN.py` built on `tools/puppet.p
 | `code` | `paper` | nothing: full-colour gouache cut-outs as written |
 | `shadow` | `shadow` | every layer becomes a dark silhouette, denser the nearer it is; pale areas let the lamp-lit screen glow through, like perforated leather puppets; full-frame backdrops are dropped so the screen shows; layers marked `light=True` (a flame, a pool of light) stay bright |
 | `blockprint` | `blockprint` | colours collapse to four inks (cream paper, ochre, red, indigo); mid-tones become a halftone dot screen |
+| `papercraft` | `papercraft` | each layer is lit from the top left so its cut edge shows as paper thickness, and casts a soft shadow on what is behind it (nearer layers cast longer ones); 15 pictures a second |
+| `stopmotion` | `stopmotion` | each layer's outline is torn and gets a pale fibre rim; heavy grain; 12 pictures a second and every piece lands a pixel or so off each time, as if put down by hand |
+| `collage` | `collage` | low-colour areas become newsprint with columns of text, skin tones become black-and-white halftone photo pieces, strong colours become striped pattern paper; scissor-cut pale border; 12 pictures a second |
+| `origami` | `origami` | colours go pastel; three or four straight folds cross each piece, one side of a fold lighter than the other; gentle shadows; 15 pictures a second |
+| `clay` | `clay` | each layer is rounded like a pressed slab of plasticine, lit from the top left with a satin highlight, with patches of thumb-print ridges; soft edges; 12 pictures a second |
+
+The five handmade looks follow the paper and clay style guides the owner supplied (what makes a thing read as paper: texture, cast shadows, imperfect edges, flat-plane motion, stepped timing; as clay: making-marks, soft sheen, handmade geometry, stop-motion cadence). They are a coded reading of those looks, not a photograph of real paper or clay.
 
 Try a drawing in any look: `python reel.py code_scenes --file <scene.py> --out x.png --look shadow`.
 
 - **Cast once.** Put the characters in `storyboard/code/cast.py`: one function per character that draws them in local coordinates, with pose arguments (standing, seated, kneeling, arm angle, head tilt, facing) and returns their layers (body, head, arms). Every scene imports them, so a face never changes. No `characters.txt`, no character sheet.
 - **Layers.** One cut-out per thing that moves or sits at its own depth: far background, mid set, props, each figure part, foreground. Depth 0 (far) to 1 (near); nearer layers slide more with the camera. Mark flames and light patches `light=True`.
 - **Shape language.** The `flat` rules: lineless, two or three tones per object, big silhouettes, limited palette (`C` in `tools/puppet.py`, extend per mood). Faces: cream almond eye with a dark iris and one lid stroke, slanted brow, small angular nose, tiny mouth.
-- **Draw for the look.** `shadow` reads by outline alone: give every figure a clear profile, keep limbs away from the body, use light-coloured areas (cloth, jewellery, eyes) as the "cut-outs" that glow. `blockprint` reads by big flat areas: avoid many close mid-tones side by side, they turn into the same ink.
+- **Draw for the look.** `shadow` reads by outline alone: give every figure a clear profile, keep limbs away from the body, use light-coloured areas (cloth, jewellery, eyes) as the "cut-outs" that glow. `blockprint` reads by big flat areas: avoid many close mid-tones side by side, they turn into the same ink. `papercraft` and `clay` reward many separate layers at different depths (each one gets its own edge and shadow): put a figure's arm, head and body on their own layers. `stopmotion` and `collage` add a pale rim around every layer, so keep thin things (strings, grass blades) inside a bigger layer or they become mostly rim. `origami` wants straight-edged shapes (`poly`, not `blob`) and light colours. In all five keep motion planar: slide, pivot, swing. No stretching, except a little squash in `clay`.
 - **Motion.** Small and held: swing from a pivot, a breath, a head tilt, a raised hand that sways, a looped tear or falling leaf, flame flicker, dust. One clear idea per scene.
 - **Look before you stop.** Render the still, look at it, fix what reads wrong (overlaps, a limb in the wrong place, a face that looks off), render again. The first draw is never right.
 - An owner's note on a frame cannot be applied by the Redo button in these styles: change the scene code, then `python reel.py storyboard <ep> --scene N` renders it again.

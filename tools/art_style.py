@@ -94,7 +94,9 @@ STYLES = {
 # `code`, `shadow` and `blockprint` use nothing from an image model: scenes are drawn and animated with tools/puppet.py
 # and differ only in the "look" that re-inks the drawing. They work with no Moda account.
 STYLES["flat-coded"] = STYLES["flat"]
-for _code_style in ("code", "shadow", "blockprint"):      # drawn in code: the prompt blocks are unused
+CODE_LOOKS = {"code": "paper", "shadow": "shadow", "blockprint": "blockprint", "papercraft": "papercraft",
+              "stopmotion": "stopmotion", "collage": "collage", "origami": "origami", "clay": "clay"}
+for _code_style in CODE_LOOKS:                            # drawn in code: the prompt blocks are unused
     STYLES[_code_style] = STYLES["flat"]
 
 # How each style is produced. frames: "moda" (tools/storyboard.py) | "code" (tools/code_scenes.py --stills).
@@ -108,6 +110,11 @@ MODES = {
     "code": {"frames": "code", "clips": "code", "look": "paper"},
     "shadow": {"frames": "code", "clips": "code", "look": "shadow"},
     "blockprint": {"frames": "code", "clips": "code", "look": "blockprint"},
+    "papercraft": {"frames": "code", "clips": "code", "look": "papercraft"},
+    "stopmotion": {"frames": "code", "clips": "code", "look": "stopmotion"},
+    "collage": {"frames": "code", "clips": "code", "look": "collage"},
+    "origami": {"frames": "code", "clips": "code", "look": "origami"},
+    "clay": {"frames": "code", "clips": "code", "look": "clay"},
 }
 
 # What the dashboard shows on the style picker (order = display order). Costs are for a 10-scene episode, measured
@@ -123,6 +130,16 @@ INFO = [
      "about": "Dark puppet silhouettes on a lamp-lit cloth screen, pale parts glowing through. Drawn and moved in code."},
     {"id": "blockprint", "label": "Block print (all code)", "cost": "0 credits",
      "about": "Four inks on cream paper with halftone mid-tones, like a hand-pulled poster. Drawn and moved in code."},
+    {"id": "papercraft", "label": "Layered papercraft (all code)", "cost": "0 credits",
+     "about": "Stacked cardstock: every cut edge shows its thickness and each sheet casts a shadow on the one behind."},
+    {"id": "stopmotion", "label": "Paper stop-motion (all code)", "cost": "0 credits",
+     "about": "Torn paper pieces with pale fibre edges, moved by hand: 12 pictures a second, a little jitter."},
+    {"id": "collage", "label": "Paper collage (all code)", "cost": "0 credits",
+     "about": "Newsprint, black-and-white photo pieces and patterned colour paper, cut with scissors and stacked."},
+    {"id": "origami", "label": "Origami (all code)", "cost": "0 credits",
+     "about": "Soft pastel papers with straight folds that catch the light. Calm and gentle."},
+    {"id": "clay", "label": "Clay (all code)", "cost": "0 credits",
+     "about": "Rounded plasticine shapes with thumb marks and a soft sheen, 12 pictures a second like stop-motion."},
     {"id": "caricature", "label": "Oil-paint caricature", "cost": "about 1,100 credits",
      "about": "Painterly light, exaggerated characters, more acting in the clips. Gods and sages stay dignified."},
     {"id": "storybook", "label": "Storybook (e012, e013)", "cost": "about 1,100 credits",

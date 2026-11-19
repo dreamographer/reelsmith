@@ -18,6 +18,7 @@ import subprocess
 
 import numpy as np
 from PIL import Image, ImageDraw
+from scipy import ndimage as ndi
 
 W, H, SS, FPS = 1080, 1920, 2, 30
 rng = np.random.default_rng(11)
@@ -26,8 +27,23 @@ rng = np.random.default_rng(11)
 #   paper       full-colour gouache cut-outs (the drawing as written)
 #   shadow      shadow play: dark leather-puppet silhouettes on a lamp-lit cloth screen; pale parts glow through
 #   blockprint  hand-pulled print: four inks on cream paper, halftone mid-tones, plates slightly out of register
+#   papercraft  stacked cardstock: every cut edge shows its thickness, each layer casts a shadow on the one behind
+#   stopmotion  handmade paper stop-motion: torn edges with a pale fibre rim, heavy grain, 12 pictures a second, jitter
+#   collage     mixed-media collage: newsprint and black-and-white "photo" pieces, patterned colour paper, scissor rims
+#   origami     folded paper: soft pastels, straight creases that catch the light, gentle fold shadows
+#   clay        plasticine: rounded, lit from the top left, thumb marks, satin sheen, 12 pictures a second
 LOOK = "paper"
-LOOKS = ("paper", "shadow", "blockprint")
+LOOKS = ("paper", "shadow", "blockprint", "papercraft", "stopmotion", "collage", "origami", "clay")
+# Per look: fps = pictures a second (None = smooth 30); shadow = (dx, dy, blur, strength) cast by each layer;
+# jitter = hand-placed wobble in pixels between pictures; pad = room around a layer for rims and soft edges.
+FX = {
+    "papercraft": dict(fps=15, shadow=(9, 15, 8, 0.46), jitter=0.0, pad=0, grain=0.06),
+    "stopmotion": dict(fps=12, shadow=(5, 8, 4, 0.36), jitter=1.1, pad=10, grain=0.13),
+    "collage": dict(fps=12, shadow=(5, 8, 4, 0.40), jitter=0.7, pad=10, grain=0.09),
+    "origami": dict(fps=15, shadow=(7, 11, 9, 0.26), jitter=0.0, pad=0, grain=0.035),
+    "clay": dict(fps=12, shadow=(9, 13, 13, 0.42), jitter=0.5, pad=6, grain=0.03),
+}
+RIM = (238, 230, 212)                                         # the pale back of torn or cut paper
 INKS = {"paper": (239, 226, 196), "ochre": (213, 154, 58), "red": (200, 67, 43), "indigo": (28, 36, 64)}
 SCREEN = ((255, 226, 160), (232, 142, 52), (88, 38, 16))       # shadow screen: centre, mid, edge
 
@@ -39,10 +55,89 @@ def set_look(name):
     LOOK = name
 
 
+def _lit(height, scale):
+    """Light from the top left on a height map: > 0 on slopes facing the light, < 0 on slopes facing away."""
+    gy, gx = np.gradient(height)
+    return np.clip(-(gx + gy) * 0.7071 * scale, -1, 1)
+
+
+def _material(a, depth, light, off):
+    """The handmade looks: a = float RGBA of one layer (already padded). Gives it the look's material."""
+    h, w = a.shape[:2]
+    rgb_, al = a[..., :3].copy(), a[..., 3] / 255
+    full = al.mean() > 0.82                                # a full-frame backdrop: no rim, no bevel at the frame edge
+    r = np.random.default_rng(abs(hash((int(off[0]), int(off[1]), h, w))) % (2 ** 32))
+    lum = (0.299 * rgb_[..., 0] + 0.587 * rgb_[..., 1] + 0.114 * rgb_[..., 2]) / 255
+    if light:                                              # flames and pools of light stay soft and bright in every look
+        return np.dstack([rgb_, ndi.gaussian_filter(al, 1.5) * 255])
+    if LOOK == "papercraft":
+        k = _lit(ndi.gaussian_filter(al, 2.6), 5.0) + 0.35 * _lit(ndi.gaussian_filter(lum, 1.6), 3.0)
+        rgb_ = rgb_ * (1 + 0.55 * k)[..., None] + 26 * np.clip(k, 0, 1)[..., None]
+        rgb_ *= 0.86 + 0.14 * depth                        # far sheets sit a little in shade
+    elif LOOK == "clay":
+        soft = ndi.gaussian_filter(al, 1.6)
+        hm = ndi.gaussian_filter(al, 9) * 1.6 + ndi.gaussian_filter(al, 3) * 0.7 + ndi.gaussian_filter(lum, 2.5) * 0.25
+        k = _lit(hm, 16.0)
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        warp = ndi.gaussian_filter(r.normal(0, 1, (h, w)).astype(np.float32), 22) * 260
+        ang = r.uniform(0, math.pi)
+        prints = np.sin((xx * math.cos(ang) + yy * math.sin(ang)) * 0.55 + warp)        # thumb-print ridges
+        patch = np.clip(ndi.gaussian_filter(r.normal(0, 1, (h, w)).astype(np.float32), 30) * 40, 0, 1)
+        mean = rgb_.mean(-1, keepdims=True)
+        rgb_ = mean + (rgb_ - mean) * 1.12                 # plasticine colours are a touch richer
+        rgb_ = rgb_ * (1 + 0.62 * k + 0.05 * prints * patch)[..., None] + 80 * (np.clip(k, 0, 1) ** 2.5)[..., None]
+        al = soft if not full else al
+    elif LOOK == "origami":
+        mean = rgb_.mean(-1, keepdims=True)
+        rgb_ = (mean + (rgb_ - mean) * 0.82) * 0.74 + 255 * 0.26                          # soft pastel papers
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        shade = np.zeros((h, w), np.float32)
+        crease = np.zeros((h, w), np.float32)
+        for _ in range(2 if full else 3 + int(r.integers(0, 2))):                       # straight folds across the piece
+            th = r.uniform(0, math.pi)
+            d = (xx - r.uniform(0.2, 0.8) * w) * math.cos(th) + (yy - r.uniform(0.2, 0.8) * h) * math.sin(th)
+            shade += np.where(d > 0, 1.0, -1.0) * r.uniform(0.03, 0.07) * (0.45 if full else 1.0)
+            crease = np.maximum(crease, np.clip(1 - np.abs(d) / 1.6, 0, 1))
+        rgb_ = rgb_ * (1 + shade - 0.09 * crease)[..., None]
+        rgb_ = rgb_ * (1 + 0.30 * _lit(ndi.gaussian_filter(al, 2.0), 4.0))[..., None]
+    else:                                                  # stopmotion, collage: paper pieces with a pale rim
+        if LOOK == "collage":
+            sat = (rgb_.max(-1) - rgb_.min(-1)) / (rgb_.max(-1) + 1)
+            yy, xx = np.mgrid[0:h, 0:w]
+            gx, gy = xx + int(off[0]), yy + int(off[1])
+            grey = lum * 255
+            words = ndi.zoom(r.random((h // 7 + 2, w // 26 + 2)), (7, 26), order=0)[:h, :w] > 0.22
+            lines = ((gy % 7) < 3) & words                                               # columns of printed text
+            news = np.where(lum < 0.5, grey * 0.9 + 26 + lines * 34, grey * 0.96 - lines * 30)
+            dots = ((gx * 0.7071 + gy * 0.7071) % 6 < 2.6) & ((gx * 0.7071 - gy * 0.7071) % 6 < 2.6)
+            photo = np.clip((grey - 128) * 1.35 + 128 + np.where(dots, -16, 10), 0, 255)   # black-and-white photo cutout
+            skin = (rgb_[..., 0] > rgb_[..., 2] * 1.2) & (sat > 0.25) & (sat < 0.62) & (lum > 0.28) & (lum < 0.75)
+            mono = np.where(skin, photo, news)[..., None] * np.array([1.0, 0.97, 0.88], np.float32)
+            stripes = ((gx + gy) % 14 < 5)[..., None]
+            mean = rgb_.mean(-1, keepdims=True)
+            colour = np.clip((mean + (rgb_ - mean) * 1.28) * np.where(stripes, 0.93, 1.05), 0, 255)   # patterned colour paper
+            use_col = ((sat > 0.42) & ~skin)[..., None]
+            rgb_ = np.where(use_col, colour, mono)
+        if not full:
+            if LOOK == "stopmotion":                       # torn edge: the outline wanders
+                n = ndi.gaussian_filter(r.normal(0, 1, (h, w)).astype(np.float32), 2.4) * 7
+                core = np.clip((ndi.gaussian_filter(al, 1.6) + 0.07 * n - 0.5) * 5 + 0.5, 0, 1)
+                wide = ndi.gaussian_filter(ndi.maximum_filter(core, 9), 1.0)
+                rim = np.clip((wide + 0.05 * ndi.gaussian_filter(r.normal(0, 1, (h, w)).astype(np.float32), 1.5) * 7 - 0.45) * 5 + 0.5, 0, 1)
+            else:                                          # scissor cut: a clean pale border
+                core = al
+                rim = np.clip(ndi.gaussian_filter(ndi.maximum_filter(al, 11), 0.8) * 1.4, 0, 1)
+            rgb_ = rgb_ * core[..., None] + np.array(RIM, np.float32) * (1 - core[..., None])
+            al = np.maximum(core, rim)
+    return np.dstack([np.clip(rgb_, 0, 255), al * 255])
+
+
 def _relook(a, depth, light, off):
     """a: float RGBA array of one layer. Returns it re-inked for the current look."""
     if LOOK == "paper":
         return a
+    if LOOK in FX:
+        return _material(a, depth, light, off)
     rgb_, al = a[..., :3], a[..., 3:4]
     lum = (0.299 * rgb_[..., 0] + 0.587 * rgb_[..., 1] + 0.114 * rgb_[..., 2])[..., None] / 255
     if LOOK == "shadow":
@@ -144,16 +239,30 @@ class Layer:
         box = (box[0] // SS * SS, box[1] // SS * SS, min(-(-box[2] // SS) * SS, W * SS), min(-(-box[3] // SS) * SS, H * SS))
         im = art.im.crop(box)
         im = im.resize((max(1, im.width // SS), max(1, im.height // SS)), Image.LANCZOS)
-        a = _relook(np.asarray(im).astype(np.float32), depth, light, (box[0] // SS, box[1] // SS))
+        fx = FX.get(LOOK, {})
+        pad = fx.get("pad", 0)
+        a = np.asarray(im).astype(np.float32)
+        if pad:                                               # room for a rim or a soft edge outside the shape
+            a = np.pad(a, ((pad, pad), (pad, pad), (0, 0)))
+        a = _relook(a, depth, light, (box[0] // SS, box[1] // SS))
         h, w = a.shape[:2]
+        self.shadow = None
+        if fx.get("shadow") and not light and a[..., 3].mean() < 0.6 * 255:      # backdrops and lights cast none
+            dx, dy, blur, strength = fx["shadow"]
+            m = int(blur * 3)
+            sa = ndi.gaussian_filter(np.pad(a[..., 3], m), blur) * strength
+            sh = np.zeros((*sa.shape, 4), np.uint8)
+            sh[..., :3] = (14, 10, 16)
+            sh[..., 3] = np.clip(sa, 0, 255)
+            self.shadow = (Image.fromarray(sh), m, (dx * (0.5 + depth), dy * (0.5 + depth)))
         if grain or LOOK != "paper":
-            grain = grain or 0.07
+            grain = fx.get("grain") or grain or 0.07
             n = rng.normal(0, 1, (h // 2 + 1, w // 2 + 1)).astype(np.float32)           # soft paper mottling
             n = np.asarray(Image.fromarray(n).resize((w, h), Image.BILINEAR))
             speck = (rng.random((h, w)) > 0.985).astype(np.float32) * rng.choice([-1, 1], (h, w)) * 3.0  # dry-brush specks
             a[..., :3] = np.clip(a[..., :3] * (1 + grain * (n + speck))[..., None], 0, 255)
         self.im = Image.fromarray(a.astype(np.uint8))
-        self.off = (box[0] / SS, box[1] / SS)
+        self.off = (box[0] / SS - pad, box[1] / SS - pad)
         self.depth = depth
         self.pivot = pivot
 
@@ -250,15 +359,29 @@ def render(scene, L, t, seconds):
     local = scene.motion(L, t) if hasattr(scene, "motion") else {}
     parent = getattr(scene, "PARENT", {}) or {}
     out = _backdrop(scene)
-    for name, ly in L.items():
+    look_fx = FX.get(LOOK, {})
+    jit = look_fx.get("jitter", 0)
+    tick = int(round(t * look_fx["fps"])) if look_fx.get("fps") else 0
+    for idx, (name, ly) in enumerate(L.items()):
         m, alpha = local.get(name, (np.eye(3), 1))
         par = parent.get(name)
         while par:                                        # ride on the parent's motion (head on body, tear on head)
             m = local.get(par, (np.eye(3), 1))[0] @ m
             par = parent.get(par)
+        if jit and ly.shadow:                             # each picture the piece was put down by hand, never quite the same
+            jr = np.random.default_rng(tick * 1009 + idx * 31 + 5)
+            cx, cy = ly.off[0] + ly.im.width / 2, ly.off[1] + ly.im.height / 2
+            m = m @ T(*(jr.normal(0, jit, 2))) @ R(float(jr.normal(0, jit * 0.16)), cx, cy)
         k = 0.55 + 0.75 * ly.depth                        # nearer layers grow and slide more
         z = 1 + (zoom - 1) * k
         camm = T(fx + panx * k, fy + pany * k) @ np.diag([z, z, 1.0]) @ T(-fx, -fy)
+        if ly.shadow:
+            sim, sm, (sdx, sdy) = ly.shadow
+            sinv = np.linalg.inv(T(sdx, sdy) @ camm @ m @ T(ly.off[0] - sm, ly.off[1] - sm))
+            sh = sim.transform((W, H), Image.AFFINE, tuple(sinv[:2].ravel()), Image.BILINEAR)
+            if alpha < 1:
+                sh.putalpha(sh.getchannel("A").point(lambda v, a=alpha: int(v * a)))
+            out.alpha_composite(sh)
         inv = np.linalg.inv(camm @ m @ T(*ly.off))
         im = ly.im.transform((W, H), Image.AFFINE, tuple(inv[:2].ravel()), Image.BICUBIC)
         if alpha < 1:
@@ -299,8 +422,26 @@ def _backdrop(scene):
         else:
             _BACK[LOOK] = None
     if _BACK[LOOK] is None:
-        return Image.new("RGBA", (W, H), rgb(getattr(scene, "BACKGROUND", "night")))
+        c = rgb(getattr(scene, "BACKGROUND", "night"))
+        if LOOK == "origami":                             # the paper behind everything is pastel too
+            mean = sum(c[:3]) / 3
+            c = tuple(int((mean + (v - mean) * 0.82) * 0.74 + 255 * 0.26) for v in c[:3]) + (255,)
+        return Image.new("RGBA", (W, H), c)
     return _BACK[LOOK].copy()
+
+
+def frames(scene, L, seconds):
+    """Every frame of a clip. The handmade looks hold each picture for several frames (12 or 15 pictures a second)."""
+    fps = FX.get(LOOK, {}).get("fps")
+    key, last = None, None
+    for i in range(int(FPS * seconds)):
+        if not fps:
+            yield render(scene, L, i / FPS, seconds)
+            continue
+        k = int(i / FPS * fps + 1e-6)
+        if k != key:
+            key, last = k, render(scene, L, k / fps, seconds)
+        yield last
 
 
 def write_video(frames, out):

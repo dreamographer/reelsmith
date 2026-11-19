@@ -37,7 +37,7 @@ def load(path):
 
 def clip(mod, out, seconds):
     L = mod.build()
-    puppet.write_video((puppet.render(mod, L, i / puppet.FPS, seconds) for i in range(int(puppet.FPS * seconds))), out)
+    puppet.write_video(puppet.frames(mod, L, seconds), out)
 
 
 def main():
@@ -49,7 +49,7 @@ def main():
     ap.add_argument("--file")
     ap.add_argument("--out")
     ap.add_argument("--seconds", type=float, default=6)
-    ap.add_argument("--look", choices=puppet.LOOKS, help="with --file: paper (default), shadow or blockprint")
+    ap.add_argument("--look", choices=puppet.LOOKS, help="with --file: which look to draw it in (default paper)")
     a = ap.parse_args()
     if a.look:
         puppet.set_look(a.look)
@@ -99,7 +99,7 @@ def main():
             mp4.parent.mkdir(parents=True, exist_ok=True)
             if mp4.exists():
                 trash(mp4, a.episode)
-            puppet.write_video((puppet.render(mod, L, i / puppet.FPS, secs) for i in range(int(puppet.FPS * secs))), mp4)
+            puppet.write_video(puppet.frames(mod, L, secs), mp4)
             print(f"scene {n}: clip {mp4.relative_to(ROOT)} ({secs:g} s)", flush=True)
     (sb / "scenes.json").write_text(json.dumps(scenes, ensure_ascii=False, indent=1))
     st_p = ep / "status.json"

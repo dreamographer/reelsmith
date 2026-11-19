@@ -64,7 +64,7 @@ Inside an episode:
 | `storyboard/style.txt` | the art style. **The owner sets it in the dashboard. Never change it yourself** |
 | `storyboard/characters.txt`, `characters.png` | cast description and reference sheet (image styles) |
 | `storyboard/motion/sNN.json` | what moves in a frame (style `flat-coded`) |
-| `storyboard/code/cast.py`, `sNN.py` | the drawing code (styles `code`, `shadow`, `blockprint`) |
+| `storyboard/code/cast.py`, `sNN.py` | the drawing code (the all-code styles) |
 | `assets/clips/cNN.mp4`, `assets/audio/vo.mp3`, `data/words.json` | clips, voice, word timings |
 | `eNNN-slug-vN-ig.mp4` | renders; a new render always gets the next free `-vN` |
 | `status.json` | review and posting state |
@@ -102,7 +102,7 @@ Defined in `tools/art_style.py`, described in `brand/ART-STYLE.md`. The owner pi
 |---|---|---|---|
 | `flat`, `storybook`, `caricature` | image model | AI image-to-video | yes |
 | `flat-coded` | image model | coded motion (`tools/code_clips.py`) | yes, frames only |
-| `code` (paper puppet), `shadow` (shadow play), `blockprint` (four-ink print) | drawn in code (`tools/puppet.py`) | rendered from the same code | no |
+| `code` (paper puppet), `shadow` (shadow play), `blockprint` (four-ink print), `papercraft`, `stopmotion`, `collage`, `origami`, `clay` | drawn in code (`tools/puppet.py`) | rendered from the same code | no |
 
 The dashboard shows the Moda styles only while the Moda CLI is installed and logged in. `storyboard` and `clips`
 hand over to the right tool for the style, so the same commands and buttons work for all of them.

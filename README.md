@@ -36,7 +36,7 @@ channel and takes you through the first episode.
 | Claude Code | research, scripts, scene drawing, the dashboard chat, the daily runner | yes |
 | ffmpeg, a Chromium-family browser | building and rendering the video | yes |
 | ElevenLabs API key | the narration voice | to finish a video |
-| Moda CLI | image frames and AI motion clips | no: three art styles are drawn in code and need nothing |
+| Moda CLI | image frames and AI motion clips | no: eight art styles are drawn in code and need nothing |
 | Instagram token + `cloudflared` | posting and view counts | no: post by hand from `ready-to-post/` |
 | Telegram bot | approving from the phone | no |
 

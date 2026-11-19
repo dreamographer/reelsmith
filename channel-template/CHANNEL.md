@@ -45,6 +45,8 @@ rules in CLAUDE.md (confirmations, never delete, never read keys), which nothing
 
 - **Auto-post:** off until the owner turns it on in the dashboard (Topics page, Schedule).
 - **Caption pattern, hashtags, first comment:** ASK
+- **Comment replies:** off. (When on: people comment a keyword and a comment-to-message tool sends them a resource.
+  Write here: which tool, whether they must follow first, and what the resource is. See docs/PRODUCTION.md.)
 - **AI label:** say in the first comment when the art is AI-made, and switch on the platform's AI label.
 
 ## Decisions log

@@ -1178,6 +1178,33 @@
       "<button class=\"btn btn-small\" type=\"button\" data-copy=\"" + key + "\">Copy</button></div>" +
       "<div class=\"textbox " + (cls || "") + "\">" + esc(text) + "</div></section>";
   }
+  // Texts for an outside comment-to-DM tool: someone comments the keyword, the tool replies and sends the resource.
+  function autoReplyHtml(raw) {
+    if (!raw) return { html: "<section class=\"panel\"><h2>Comment replies</h2><p class=\"muted small\">No auto-reply texts for this episode. To get them, ask Claude in the chat: \"write the comment reply kit for this episode\". To have them written for every episode, ask it to switch comment replies on for this channel.</p></section>", copy: {} };
+    let a;
+    try { a = JSON.parse(raw); } catch (e) { return { html: "<section class=\"panel\"><h2>Comment replies</h2><p class=\"red-text small\">auto-reply.json cannot be read: ask Claude to fix it.</p></section>", copy: {} }; }
+    const copy = {};
+    const item = (key, label, hint, text) => {
+      if (!text) return "";
+      copy["ar-" + key] = text;
+      return "<div class=\"ar-item\"><div class=\"box-head\"><div><b>" + label + "</b><div class=\"muted small\">" + hint + "</div></div>" +
+        "<button class=\"btn btn-small\" type=\"button\" data-copy=\"ar-" + key + "\">Copy</button></div><div class=\"textbox\">" + esc(text) + "</div></div>";
+    };
+    const replies = (a.public_replies || []).filter(Boolean);
+    const wall = !!a.follow_message;
+    let h = "<section class=\"panel\"><div class=\"box-head\"><h2>Comment replies</h2><span class=\"chip\">" + (wall ? "Follow first, then the resource" : "Resource sent straight away") + "</span></div>" +
+      "<p class=\"muted small\" style=\"margin-top:0\">Paste these into your comment-to-message tool after the reel is posted, and choose this reel there. The dashboard does not send them itself.</p>" +
+      "<div class=\"ar-list\">" +
+      item("keyword", "1. Keyword", "The word people comment. The caption already asks for it.", a.keyword) +
+      replies.map((r, i) => item("reply" + i, (i ? "" : "2. ") + "Public reply" + (replies.length > 1 ? " " + (i + 1) : ""), i ? "Another wording, so replies do not all look the same." : "Shown under their comment.", r)).join("") +
+      item("follow", "3. First message", "Asks them to follow." + (a.follow_button ? " Button text: " + esc(a.follow_button) : ""), a.follow_message) +
+      item("notyet", "If they are not following yet", "Sent when they tap the button without following.", a.not_following_message) +
+      item("resource", (wall ? "4. " : "3. ") + "Message with the resource", wall ? "Sent only to followers." : "Sent to everyone who comments the keyword.", a.resource_message) +
+      item("link", "Link in that message", "", a.resource_link) + "</div>";
+    if (!a.resource_link && !/https?:\/\//.test(a.resource_message || "")) h += "<p class=\"small muted\">No link yet: the resource message carries the text itself.</p>";
+    return { html: h + "</section>", copy };
+  }
+
   function bindCopy(el, map) {
     $$("[data-copy]", el).forEach((b) => { b.onclick = () => copyText(map[b.dataset.copy] || "", b); });
   }
@@ -1250,6 +1277,8 @@
     html += f.caption_txt ? textPanel("Caption", f.caption_txt, "caption", "") : "<section class=\"panel\"><h3>Caption</h3><p class=\"muted\">No caption.txt yet.</p></section>";
     html += f.first_comment_txt ? textPanel("First comment (pin it)", f.first_comment_txt, "comment", "") : "<section class=\"panel\"><h3>First comment</h3><p class=\"muted\">No first-comment.txt yet.</p></section>";
     html += "</div>";
+    const ar = autoReplyHtml(f.auto_reply_json);
+    html += ar.html;
 
     // post kit
     const kitJob = latestJob("postkit");
@@ -1293,7 +1322,7 @@
     if (rc) rc.onclick = (ev) => confirmInline(ev.currentTarget, "Move this episode's leftover files to the Trash?",
       () => startJob("cleanup", d.id, null, rc), { yes: "Clean up" });
 
-    bindCopy(el, { caption: f.caption_txt, comment: f.first_comment_txt });
+    bindCopy(el, Object.assign({ caption: f.caption_txt, comment: f.first_comment_txt }, ar.copy));
     const mk = $("#make-kit", el);
     if (mk) mk.onclick = (ev) => {
       const go = () => startJob("postkit", d.id, null, mk);

@@ -16,6 +16,8 @@ from the repository root.
   A character's own line may start with `@NAME:` and be voiced by another voice listed in `voices.json`.
 - `SCRIPT.md`: the scene table for the owner (number, time, narration, English, picture, fact references).
 - `caption.txt` and `first-comment.txt` (sources; say the art is AI-made when it is).
+- `auto-reply.json`, only when CHANNEL.md has **Comment replies** on, or the owner asks for it (see "Comment replies"
+  below). The caption then also carries the line that asks for the keyword.
 - Length: `python reel.py script_len <ep>` must print OK.
 
 ## 3. Storyboard
@@ -81,3 +83,34 @@ python reel.py fast_render <ep>      # captions burned in, final -vN-ig.mp4, vid
 | different sounds | edit `sfx` in `scenes.json`, `scene_sfx --refetch id,id`, build, check, render |
 
 A new render never replaces an old one: it gets the next `-vN`.
+
+## Comment replies
+
+Someone comments a keyword under the reel and gets a public reply and a private message with a resource. The engine
+does not send anything: an outside comment-to-message tool does (it holds Meta's approval for messaging). Claude
+writes the texts, the dashboard shows them on the Post tab with copy buttons, the owner pastes them into the tool
+after posting.
+
+`CHANNEL.md` (Posting) says whether the channel uses this, whether people must follow first, and what the resource
+is. When it is on, write `auto-reply.json` in the episode folder together with the caption:
+
+```json
+{
+  "keyword": "KATHA",
+  "caption_line": "the caption line that asks for the keyword",
+  "public_replies": ["three short wordings of 'sent, check your messages'"],
+  "follow_message": "asks them to follow to get it",
+  "follow_button": "I followed",
+  "not_following_message": "kind nudge when they tap without following",
+  "resource_message": "the resource itself, or one line plus the link",
+  "resource_link": ""
+}
+```
+
+- One keyword per episode: one plain word, capitals, easy to type on a phone in Latin letters, not used by another
+  episode of the channel still collecting comments.
+- `caption_line` is copied into `caption.txt` word for word. It promises exactly what `resource_message` delivers.
+- Messages are in the channel's language, under 600 characters each, no more than one link. Every fact in the
+  resource has a source, like the script.
+- Leave out `follow_message`, `follow_button` and `not_following_message` when the channel does not ask for a follow.
+- Never invent a link. If the resource needs one and the owner has not given it, leave `resource_link` empty and say so.

@@ -59,6 +59,7 @@ Inside an episode:
 | `vo.txt` | the narration as voiced, one line per scene, with `[audio tags]`; `@NAME:` starts a character's line |
 | `voices.json` | optional: `{"NAME": "elevenlabs voice id"}` for character lines |
 | `caption.txt`, `first-comment.txt` | the post text and the sources comment |
+| `auto-reply.json` | optional: keyword, public replies and messages for a comment-to-message tool (docs/PRODUCTION.md) |
 | `storyboard/scenes.json` | per scene: `n`, `vo`, `en`, `prompt`, `motion`, `sfx`, optional `seconds`, then `image`, `clip` |
 | `storyboard/style.txt` | the art style. **The owner sets it in the dashboard. Never change it yourself** |
 | `storyboard/characters.txt`, `characters.png` | cast description and reference sheet (image styles) |

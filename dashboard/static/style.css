@@ -628,3 +628,8 @@ button.round-btn:disabled { opacity: .3; cursor: default; }
   .q-row { grid-template-columns: 36px minmax(0, 1fr); }
   .q-act { grid-column: 2; }
 }
+
+/* ---------- comment reply kit on the Post tab ---------- */
+.ar-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px 20px; margin-top: 12px; }
+.ar-item .box-head { align-items: flex-start; margin-bottom: 8px; }
+.ar-item .textbox { max-height: 220px; }

@@ -511,7 +511,7 @@ def episode_detail(ep_id):
     files = {k: read_text(os.path.join(d, *rel.split("/"))) for k, rel in [
         ("topic_json", "topic.json"), ("research_md", "research/RESEARCH.md"), ("script_md", "SCRIPT.md"),
         ("vo_txt", "vo.txt"), ("cta_txt", "cta.txt"), ("caption_txt", "caption.txt"),
-        ("first_comment_txt", "first-comment.txt")]}
+        ("first_comment_txt", "first-comment.txt"), ("auto_reply_json", "auto-reply.json")]}
     credits = []
     raw = read_json(os.path.join(d, "data", "credits.json"), [])
     items = list(raw.items()) if isinstance(raw, dict) else [(None, v) for v in (raw or [])]
@@ -1367,7 +1367,8 @@ RUNNER_PROMPT = ("Daily runner: produce the storyboard for this picked topic. Fi
     "narration exactly as CHANNEL.md says, natively in the channel's language, never translated; one vo.txt line per scene; "
     "`python reel.py script_len <episode id>` must say OK. Write storyboard/scenes.json (n, vo, en, motion, prompt, and sfx: "
     "the real sounds each frame implies, see tools/scene_sfx.py) and storyboard/characters.txt, research/RESEARCH.md, SCRIPT.md, "
-    "caption.txt and first-comment.txt (sources; say the art is AI-made when it is). Then run "
+    "caption.txt and first-comment.txt (sources; say the art is AI-made when it is), and auto-reply.json when CHANNEL.md "
+    "has comment replies switched on (docs/PRODUCTION.md). Then run "
     "`python reel.py storyboard <episode id>` to make the frames. Standing authorisation: the owner started this flow by "
     "choosing the art style, so do not ask for confirmation for the frames; stop after the frames for the storyboard review.")
 

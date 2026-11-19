@@ -324,13 +324,46 @@
       const tab = TABS.concat(PURANA_TABS).some((t) => t[0] === parts[2]) ? parts[2] : "review";
       return { view: "episode", id: parts[1], tab };
     }
-    if (["board", "topics", "tracking", "jobs"].includes(parts[0])) return { view: parts[0] };
+    if (["board", "topics", "tracking", "jobs", "setup"].includes(parts[0])) return { view: parts[0] };
     return { view: "board" };
+  }
+
+  // ---------- channel setup: Claude asks in the chat, the page shows what it has written down ----------
+  async function renderSetup(quiet) {
+    let st;
+    try { st = await GET("/api/setup"); } catch (e) { if (!quiet) setMain("<div class=\"empty\">Couldn't load the setup: " + esc(e.message) + "</div>"); return; }
+    if (state.route.view !== "setup") return;
+    const key = st.setup + "|" + st.started + "|" + st.profile.length;
+    if (quiet && key === state.setupKey) return;
+    state.setupKey = key;
+    const c = state.channel || {};
+    const done = st.setup !== "draft";
+    const step = (n, t, d, on) => "<li class=\"" + (on ? "on" : "") + "\"><span class=\"setup-n\">" + n + "</span><span><b>" + t + "</b><small>" + d + "</small></span></li>";
+    setMain("<div class=\"page-head\"><div><h1>" + (done ? "This channel is set up" : "Set up " + esc(c.name || "this channel")) + "</h1>" +
+      "<p class=\"lede\">" + (done ? "Claude knows what this channel is for. You can change any of it later: ask in the chat, or edit the notes below."
+        : "Claude asks a few questions in the chat, tells you what it understood, and saves it once you say it is right. Nothing here is final: all of it can be changed later.") + "</p></div>" +
+      "<div class=\"btn-row\">" + (done ? "<a class=\"btn btn-gold\" href=\"#/board\">Go to the channel home</a>" : (st.started ? "" : "<button class=\"btn btn-gold\" id=\"setup-go\" type=\"button\">Start the conversation</button>")) + "</div></div>" +
+      "<ol class=\"setup-steps\">" +
+        step(1, "Answer a few questions", "What you want from the channel, who it is for, what kinds of videos to try.", !done && st.started) +
+        step(2, "Check what Claude understood", "It sends a short summary. Say what to change, or that it is right.", false) +
+        step(3, "Saved", "Claude writes the channel notes below and uses them for every episode.", done) + "</ol>" +
+      "<section class=\"panel\"><div class=\"box-head\"><h3>Channel notes</h3><span class=\"chip" + (done ? " green" : " gold") + "\">" + (done ? "Saved" : "Draft") + "</span></div>" +
+      "<p class=\"muted small\" style=\"margin-top:0\">This is the file Claude reads before making anything for this channel (CHANNEL.md). Lines marked ASK are still open.</p>" +
+      md(st.profile) + "</section>");
+    document.body.classList.toggle("setup-mode", !done);
+    openChat();
+    const go = $("#setup-go");
+    const start = async () => { try { await POST("/api/setup/start", {}); state.setupKey = ""; loadChat(); renderSetup(true); } catch (e) { toast(e.message); } };
+    if (go) go.onclick = start;
+    if (!done && !st.started && !state.setupAuto) { state.setupAuto = true; start(); }   // arriving from "Add channel": begin at once
+    clearInterval(state.setupTimer);
+    state.setupTimer = setInterval(() => { if (state.route.view === "setup") renderSetup(true); else { clearInterval(state.setupTimer); document.body.classList.remove("setup-mode"); } }, 4000);
   }
 
   async function route() {
     const prev = state.route;
     state.route = parseRoute();
+    if (state.route.view !== "setup") document.body.classList.remove("setup-mode");
     $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === (state.route.view === "episode" ? "board" : state.route.view)));
     const scope = state.route.view === "episode" ? state.route.id : "global";
     if (scope !== state.chatScope) setChatScope(scope);
@@ -339,6 +372,7 @@
     state.routeError = false;
     try {
       switch (state.route.view) {
+        case "setup": await renderSetup(); break;
         case "board": await renderBoard(); break;
         case "topics": await renderTopics(); break;
         case "tracking": await renderTracking(); break;
@@ -447,6 +481,7 @@
       "<span id=\"find-wrap\"><button class=\"btn\" id=\"find-topics\" type=\"button\">Find topics</button></span>" +
       "<a class=\"btn btn-gold\" href=\"#/topics\">New episode</a></div></div>" +
       "<div id=\"find-status\"></div><div id=\"tg-panel\"></div>";
+    if (c.setup === "draft") html += "<section class=\"panel wait\" style=\"grid-template-columns:1fr auto\"><div><b>This channel is not set up yet.</b><div class=\"muted small\">Claude needs to know what the channel is for before it makes anything.</div></div><a class=\"btn btn-gold\" href=\"#/setup\">Continue the setup</a></section>";
     html += "<div class=\"over\"><div class=\"stats\">" +
       stat("waiting", needs.length, needs.length === 1 ? "decision for you" : "decisions for you", "#/board", needs.length > 0) +
       stat("making", count("making"), "being made", "#/board") +
@@ -1798,6 +1833,7 @@
       const h = $("#brand-handle"); if (h) h.textContent = c.handle || "";
       ["#hub-link", "#hub-link-2"].forEach((q) => { const back = $(q); if (back && c.hub) { back.href = c.hub; back.hidden = false; } });
       document.body.classList.toggle("no-share", !c.share);
+      if (c.setup === "draft" && !/^#\/(setup|episode)/.test(location.hash)) location.hash = "#/setup";
     }).catch(() => {});
     loadEpisodes().catch((e) => toast(e.message)).finally(() => {
       const r = parseRoute();

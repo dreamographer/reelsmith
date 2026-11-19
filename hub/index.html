@@ -105,13 +105,13 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
     formOpen = true;
     $("#form-slot").innerHTML =
       "<form class=\"panel hub-form\" id=\"new\"><h2>Add a channel</h2>" +
-      "<p class=\"section-note\">This makes the channel's folder and its dashboard. Audience, storytelling, voice and keys are filled in with Claude in the channel's chat afterwards.</p>" +
+      "<p class=\"section-note\">Only the basics here. Next, Claude opens a chat, asks what you want from the channel and what kinds of videos you want to try, and saves what you agree on. You can change all of it later.</p>" +
       "<div class=\"hub-fields\">" +
         "<label>Channel name<input type=\"text\" name=\"name\" required maxlength=\"60\"></label>" +
         "<label>Instagram handle<input type=\"text\" name=\"handle\" maxlength=\"40\" placeholder=\"@yourchannel\"></label>" +
         "<label>Language of the videos<select name=\"language\" id=\"lang-select\">" + LANGS.map((l) => "<option" + (l === "English" ? " selected" : "") + ">" + esc(l) + "</option>").join("") + "<option value=\"__other\">Another language…</option></select></label>" +
         "<label id=\"lang-other\" hidden>Which language?<input type=\"text\" name=\"language_other\" maxlength=\"30\"></label>" +
-        "<label class=\"wide\">What it is about<input type=\"text\" name=\"niche\" maxlength=\"120\" placeholder=\"Purana and temple-legend stories\"></label>" +
+        "<label class=\"wide\">What it is about, in a few words<input type=\"text\" name=\"niche\" maxlength=\"120\" placeholder=\"Purana and temple-legend stories\"></label>" +
       "</div>" +
       "<div class=\"btn-row\"><button class=\"btn btn-gold\" type=\"submit\">Create channel</button><button class=\"btn btn-ghost\" type=\"button\" id=\"cancel\">Cancel</button></div>" +
       "<p class=\"err\" id=\"form-err\" role=\"alert\"></p></form>";
@@ -131,7 +131,7 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
         const c = await api("/api/channels", body);
         formOpen = false; $("#form-slot").innerHTML = "";
         await load();
-        if (c.running) location.href = c.url;
+        if (c.running) location.href = c.url + "/#/setup";      // straight into the setup conversation with Claude
       } catch (e) { $("#form-err").textContent = e.message; btn.disabled = false; btn.textContent = "Create channel"; }
     };
   }

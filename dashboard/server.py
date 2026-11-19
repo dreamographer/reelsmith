@@ -1100,12 +1100,16 @@ class Handler(BaseHTTPRequestHandler):
             res = voice_tool("add", parts[1])
             VOICE_CACHE.pop(parts[1], None)
             return res
+        if parts == ["setup"] and G:
+            return setup_state()
+        if parts == ["setup", "start"] and P:
+            return setup_start()
         if parts == ["ping"] and G:
             return {"slug": os.path.basename(ROOT)}
         if parts == ["channel"] and G:
             c = channel_info()
             return {"slug": c["slug"], "name": c["name"], "handle": c.get("handle"), "language": c.get("language"),
-                    "hub": os.environ.get("REELSMITH_HUB_URL"), "moda": moda_ready(),
+                    "hub": os.environ.get("REELSMITH_HUB_URL"), "moda": moda_ready(), "setup": c.get("setup", "ready"),
                     "share": os.access(os.path.join(ENGINE, "tools", "bin", "share-sheet"), os.X_OK)}
         if parts == ["styles"] and G:
             return styles_payload()
@@ -1366,6 +1370,56 @@ RUNNER_PROMPT = ("Daily runner: produce the storyboard for this picked topic. Fi
     "caption.txt and first-comment.txt (sources; say the art is AI-made when it is). Then run "
     "`python reel.py storyboard <episode id>` to make the frames. Standing authorisation: the owner started this flow by "
     "choosing the art style, so do not ask for confirmation for the frames; stop after the frames for the storyboard review.")
+
+
+SETUP_PROMPT = (
+    "You are setting up a new channel together with its owner, in this chat. First read CLAUDE.md, SETUP.md part 3, and this "
+    "channel's CHANNEL.md and channel.json. What the owner typed in the form: name \"{name}\", Instagram handle \"{handle}\", "
+    "language \"{language}\", what it is about: \"{niche}\".\n\n"
+    "Your job in this conversation is to understand what they want from this channel and then write it down.\n"
+    "1. Start with one friendly line that repeats what you know from the form, then ask your first questions. Ask at most "
+    "three short questions in one message, in plain words, and give two or three example answers where that helps them "
+    "decide. Then stop and wait.\n"
+    "2. Over the conversation, find out: what they want to achieve with the channel (reach, teaching, keeping stories alive, "
+    "a business, something else); who it is for; what kinds of videos they want to explore (types of story, length, tone, "
+    "reels they like and why); where the stories come from; what must never be covered; how a story should sound; how "
+    "often they want to post; any rules for pictures. Skip what the form or an earlier answer already settled. If an answer "
+    "is vague, ask one follow-up. Do not ask about keys, tokens or voice ids here.\n"
+    "3. When you have enough, reply with 'Here is what I understood', a short list in their own words, and ask whether it "
+    "is right or what to change. Change it until they say it is right.\n"
+    "4. Only after they confirm: fill every ASK in CHANNEL.md (keep its headings), replace its setup note with today's date, "
+    "write the channel's brand/STORYTELLING.md if the language is not Malayalam, and set \"setup\" to \"ready\" in "
+    "channel.json. Then tell them it is saved, that every part of it can be changed later at any time by asking in this "
+    "chat or editing CHANNEL.md, and what comes next: choose a voice (Voice and build tab), add keys (home page), and "
+    "offer to find the first topics now.\n"
+    "Keep every message short. Never open any .env file.")
+
+
+def setup_state():
+    c = channel_info()
+    return {"setup": c.get("setup", "ready"), "started": bool(c.get("setup_chat")),
+            "profile": read_text(os.path.join(ROOT, "CHANNEL.md")) or ""}
+
+
+def setup_start():
+    """Open the setup conversation once: Claude greets and asks its first questions in the channel chat."""
+    c = channel_info()
+    if c.get("setup", "ready") != "draft":
+        return {"ok": True, "started": False, "why": "this channel is already set up"}
+    if c.get("setup_chat"):
+        return {"ok": True, "started": False, "why": "the setup chat is already open"}
+    prompt = SETUP_PROMPT.format(name=c.get("name", ""), handle=c.get("handle") or "not given",
+                                 language=c.get("language") or "not given", niche=c.get("niche") or "not given")
+    if not CHAT.send("global", prompt, chat_ctx("scope: global · channel setup"), display="Help me set up this channel."):
+        raise ApiError(409, "Claude is already working in this chat")
+    try:
+        with open(os.path.join(ROOT, "channel.json"), encoding="utf-8") as f:
+            d = json.load(f)
+        d["setup_chat"] = now_iso()
+        write_json_atomic(os.path.join(ROOT, "channel.json"), d)
+    except (OSError, ValueError):
+        pass
+    return {"ok": True, "started": True}
 
 
 def review_episode(ep, gate, state, note=""):

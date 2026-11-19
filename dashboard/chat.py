@@ -110,14 +110,15 @@ class ChatManager:
                 os.replace(p, os.path.join(self.dir, f"{scope}-{ts}.json"))
             return True
 
-    def send(self, scope, message, context_line):
-        """Start a background run. Returns False if this scope is already running."""
+    def send(self, scope, message, context_line, display=None):
+        """Start a background run. Returns False if this scope is already running.
+        display: what the chat shows as the user's line when the real message is a long instruction."""
         with self.lock:
             if scope in self.running:
                 return False
             self.running.add(scope)
             d = self._load(scope)
-            d["messages"].append({"role": "user", "text": message, "at": now_iso(), "confirm": None})
+            d["messages"].append({"role": "user", "text": display or message, "at": now_iso(), "confirm": None})
             self._save(scope, d)
         t = threading.Thread(target=self._run, args=(scope, message, context_line), daemon=True)
         t.start()

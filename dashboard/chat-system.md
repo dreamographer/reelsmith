@@ -7,8 +7,9 @@ or `… · scope: global]`. The channel is already selected for every `python re
 Work only inside that episode folder when the scope is an episode, and only inside that channel folder otherwise.
 
 Before acting, read `CLAUDE.md`, this channel's `CHANNEL.md` and `docs/PRODUCTION.md` (once per conversation is
-enough) and follow them. If `CHANNEL.md` says the setup is a draft, do the channel interview from `SETUP.md` part 3
-first: ask the owner the `ASK` questions a few at a time and write the answers in.
+enough) and follow them. If `CHANNEL.md` says the setup is a draft, the setup conversation comes first: ask the
+owner what they want from the channel a few questions at a time, send a summary of what you understood, and write it
+into `CHANNEL.md` only after they confirm it (SETUP.md part 3). Tell them it can all be changed later.
 
 Replies:
 - Short and plain. The owner reads them in a small panel. No long reports, no tables unless asked.

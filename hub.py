@@ -49,6 +49,10 @@ def start(slug):
         p = PROCS.get(slug)
         if (p and p.poll() is None) or alive(c):
             return c
+        for _ in range(24):                           # a dashboard that is just stopping needs a moment to let go
+            if channels.port_free(c["port"]):
+                break
+            time.sleep(0.5)
         if not channels.port_free(c["port"]):
             raise RuntimeError(f"port {c['port']} is in use by something else; change \"port\" in channels/{slug}/channel.json")
         os.makedirs(LOGS, exist_ok=True)

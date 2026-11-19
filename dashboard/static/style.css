@@ -670,3 +670,11 @@ button.round-btn:disabled { opacity: .3; cursor: default; }
 .pick input { margin-top: 3px; accent-color: var(--text); }
 .pick b { display: block; font-weight: 560; }
 .pick small { color: var(--muted); font-size: .86rem; line-height: 1.5; }
+
+/* ---------- background music chooser ---------- */
+.bed-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.bed { background: var(--panel-2); border-radius: var(--r-md); padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.bed.on { box-shadow: inset 0 0 0 1.5px var(--text); }
+.bed-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.bed b { text-transform: capitalize; font-weight: 600; }
+.bed audio { width: 100%; height: 36px; }

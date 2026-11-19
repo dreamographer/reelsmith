@@ -575,6 +575,24 @@ def episode_detail(ep_id):
             "audio": episode_audio(ep_id)}
 
 
+def music_beds():
+    """The channel's music library (tools/music.py): name, mood, credit and a link to listen."""
+    lib = os.path.join(ROOT, "brand", "music")
+    items = read_json(os.path.join(lib, "library.json"), []) or []
+    out = []
+    shared = os.path.join(ENGINE, "brand", "music")
+    if os.path.isfile(os.path.join(shared, "tanpura.mp3")):
+        t = read_json(os.path.join(shared, "tanpura.json"), {}) or {}
+        out.append({"name": "tanpura", "track": t.get("track"), "mood": "calm, devotional, neutral: the default",
+                    "credit": t.get("credit"), "url": media_url(os.path.join(shared, "tanpura.mp3"))})
+    for it in items:
+        f = os.path.join(lib, f"{it.get('name')}.mp3")
+        if os.path.isfile(f):
+            out.append({"name": it["name"], "track": it.get("track"), "mood": it.get("mood"), "credit": it.get("credit"),
+                        "seconds": it.get("seconds"), "url": media_url(f)})
+    return out
+
+
 def episode_audio(ep_id):
     """Audio files the founder can listen to on the dashboard (voiceover first)."""
     d = os.path.join(ROOT, ep_id)
@@ -589,7 +607,8 @@ def episode_audio(ep_id):
     return {"vo": u("assets/audio/vo.mp3"), "vo_at": iso_from_ts(os.stat(os.path.join(d, "assets/audio/vo.mp3")).st_mtime)
             if os.path.isfile(os.path.join(d, "assets/audio/vo.mp3")) else None,
             "vo_seconds": vo_meta.get("duration") or vo_meta.get("seconds"),
-            "mix": u("assets/audio/mix.wav"), "music": u(music),
+            "mix": u("assets/audio/mix.wav"), "music": u(music), "beds": music_beds(),
+            "bed": (read_json(os.path.join(d, "data", "music.json"), {}) or {}).get("track") if os.path.isfile(os.path.join(d, "assets", "sfx", "music.mp3")) else None,
             "endcredit": u(str(_paths.brand("endcredit/assets/audio/vo.mp3")))}
 
 
@@ -1203,6 +1222,17 @@ class Handler(BaseHTTPRequestHandler):
             return set_style(ep, str(body.get("style") or ""))
         if what == "review":
             return review_episode(ep, body.get("gate"), body.get("state"), str(body.get("note") or ""))
+        if what == "music":                               # the owner picks this episode's background music
+            name = str(body.get("name") or "")
+            if not re.fullmatch(r"[a-z0-9-]+", name) or name not in [b["name"] for b in music_beds()]:
+                raise ApiError(400, "unknown music")
+            if load_status(ep).get("posted_at"):
+                raise ApiError(400, "This episode is already posted.")
+            r = subprocess.run([PY, TOOL("music.py"), "use", ep, name], cwd=ROOT, env=ENV, capture_output=True, text=True, timeout=60)
+            if r.returncode:
+                raise ApiError(500, (r.stderr or r.stdout or "could not set the music")[-300:])
+            update_status(ep, lambda st: None, event="music:set", note=name)
+            return {"ok": True, "name": name}
         if what == "voice":
             vid = body.get("voice_id")
             if vid:

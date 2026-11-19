@@ -84,6 +84,18 @@ python reel.py fast_render <ep>      # captions burned in, final -vN-ig.mp4, vid
 
 A new render never replaces an old one: it gets the next `-vN`.
 
+## Background music
+
+- The channel keeps a small library of music beds (`python reel.py music list`): each has a mood line. Before the
+  build, choose the bed whose mood fits this story and set it with `python reel.py music use <episode> <name>`.
+  Do not use the same bed for more than two episodes in a row. The owner can change it on the Voice and build tab.
+- Only CC0, CC BY and public-domain music. A credit does not make copyrighted music usable; a film or label song
+  can only be added by the owner inside the Instagram app from its own music library, when posting by hand.
+- The bed's credit (`data/music.json`) goes into the first comment.
+- New beds: `python reel.py music find "<words>"`, then `music add`. It scans each file for dropouts, because a
+  drone that stops usually means someone is talking in the recording. Melodic pieces have natural pauses; add those
+  with `--keep` only after the owner has listened to them.
+
 ## Comment replies
 
 Someone comments a keyword under the reel and gets a public reply and a private message with a resource. The engine

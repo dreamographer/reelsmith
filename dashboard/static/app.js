@@ -1542,7 +1542,31 @@
     return "<section class=\"panel audio-panel\"><h2>🎧 Listen</h2>" +
       row("Voiceover", a.vo, a.vo_at ? "recorded " + fmtDate(a.vo_at) : "") +
       (compact ? "" : row("Background (music + scene sounds)", a.mix, "the bed under the voice") + row("Music", a.music, "") + row("End credit", a.endcredit, "follow line, added at the end")) +
-      "</section>";
+      "</section>" + (compact ? "" : musicPickHtml(d));
+  }
+  // Background music: listen to each bed, choose one for this episode. The video must be built again to carry it.
+  function musicPickHtml(d) {
+    const a = d.audio || {}, beds = a.beds || [];
+    if (beds.length < 2) return "";
+    const posted = !!(d.status || {}).posted_at;
+    return "<section class=\"panel\"><h2>Background music</h2><p class=\"muted small\" style=\"margin-top:0\">Listen and choose the one that suits this story. " +
+      (posted ? "This episode is posted, so its music is fixed." : "After choosing, press Build again so the video carries it.") + "</p><div class=\"bed-list\">" +
+      beds.map((b) => {
+        const on = a.bed ? a.bed === b.track : b.name === "tanpura";
+        return "<div class=\"bed" + (on ? " on" : "") + "\"><div class=\"bed-head\"><div><b>" + esc(b.name.replace(/-/g, " ")) + "</b>" + (on ? " <span class=\"chip green\">In use</span>" : "") +
+          "<div class=\"muted small\">" + esc(b.mood || "") + "</div></div>" +
+          (on || posted ? "" : "<button class=\"btn btn-small\" type=\"button\" data-bed=\"" + esc(b.name) + "\">Use this</button>") + "</div>" +
+          "<audio controls preload=\"none\" src=\"" + esc(b.url) + "\"></audio><div class=\"muted small\">" + esc(b.credit || "") + "</div></div>";
+      }).join("") + "</div></section>";
+  }
+  function bindMusicPick(el, d) {
+    $$("[data-bed]", el).forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true;
+        try { await POST("/api/episode/" + encodeURIComponent(d.id) + "/music", { name: b.dataset.bed }); toast("Music chosen. Build again to hear it in the video.", "ok"); refreshEpisode(); }
+        catch (e) { toast(e.message); b.disabled = false; }
+      };
+    });
   }
   function puranaVoiceHtml(d, running) {
     const st = d.status || {};
@@ -1572,6 +1596,7 @@
       html += "<section class=\"panel\"><h2>Last snapshots</h2>" + jobBox(lastSnap) + "</section>";
     }
     el.innerHTML = html;
+    bindMusicPick(el, d);
     bindVoicePanel(el, d);
     const rv = $("#record-voice", el);
     if (rv) rv.onclick = (ev) => confirmInline(ev.currentTarget, "Spend about " + d.costs.voice_eleven.toLocaleString() + " ElevenLabs credits to record the voice?", () => startJob("voice", d.id, { confirm: true }, rv), { yes: "Record", calm: true });

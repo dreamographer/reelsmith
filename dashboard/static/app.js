@@ -331,7 +331,7 @@
   async function route() {
     const prev = state.route;
     state.route = parseRoute();
-    $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === state.route.view));
+    $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === (state.route.view === "episode" ? "board" : state.route.view)));
     const scope = state.route.view === "episode" ? state.route.id : "global";
     if (scope !== state.chatScope) setChatScope(scope);
     const sameEp = prev && prev.view === "episode" && state.route.view === "episode" && prev.id === state.route.id;
@@ -361,7 +361,7 @@
     state.episodesKey = key;
     const n = state.episodes.filter((e) => e.needs_you).length;
     $("#needs-num").textContent = n;
-    $(".needs-label").textContent = n === 1 ? " needs you" : " need you";
+    $(".needs-label").textContent = " waiting for you";
     $("#needs-count").classList.toggle("has", n > 0);
     $("#needs-count").title = n ? n + " thing(s) waiting for you" : "Nothing waiting for you";
     return changed;
@@ -404,10 +404,18 @@
       "<span id=\"find-wrap\"><button class=\"btn btn-gold\" id=\"find-topics\" type=\"button\">Find topics</button></span>" +
       "<a class=\"btn\" href=\"#/topics\">New episode from topic</a></div></div>" +
       "<div id=\"find-status\"></div><div id=\"tg-panel\"></div>";
+    const live = eps.filter((e) => !["archived", "rejected"].includes(e.stage));
+    const making = live.filter((e) => !["ready", "posted"].includes(e.stage)).length;
+    const tile = (cap, cls, n, note, href) => "<a class=\"tile\" href=\"" + href + "\"><div class=\"tile-cap " + cls + "\">" + cap + "</div><div class=\"tile-body\"><span class=\"tile-num\">" + n + "</span><span class=\"tile-note\">" + note + "</span></div></a>";
+    html += "<div class=\"tiles\">" +
+      tile("Waiting for you", "yellow", needs.length, needs.length === 1 ? "decision" : "decisions", "#/board") +
+      tile("In production", "blue", making, making === 1 ? "episode" : "episodes", "#/board") +
+      tile("Ready to post", "orange", live.filter((e) => e.stage === "ready").length, "approved videos", "#/board") +
+      tile("Posted", "green", live.filter((e) => e.stage === "posted").length, "reels", "#/tracking") + "</div>";
     if (needs.length) {
-      html += "<section class=\"needs-strip\"><h2>Needs you</h2><div class=\"needs-list\">" +
+      html += "<section class=\"needs-strip\"><h2>Waiting for you</h2><div class=\"needs-list\">" +
         needs.map((e) => "<a class=\"need-item\" href=\"" + epLink(e.id, NEEDS_TAB[e.needs_what]) + "\"><div style=\"min-width:0\"><strong>" +
-          esc(NEEDS_LABEL[e.needs_what] || "Take a look") + "</strong><span>" + esc(e.title) + "</span></div><span class=\"need-arrow\">→</span></a>").join("") +
+          esc(NEEDS_LABEL[e.needs_what] || "Take a look") + "</strong><span>" + esc(e.title) + "</span></div></a>").join("") +
         "</div></section>";
     }
     if (!eps.length) {
@@ -421,13 +429,13 @@
       const arc = eps.filter((e) => e.stage === "archived");
       if (arc.length) {
         html += "<details class=\"rejected-list\"><summary>Archived (" + arc.length + ")</summary><div class=\"rejected-items\">" +
-          arc.map((e) => "<a class=\"need-item\" href=\"" + epLink(e.id, "tracking") + "\"><div style=\"min-width:0\"><strong>" + esc(e.id) + "</strong><span>" + esc(e.title) + "</span></div><span class=\"need-arrow\">→</span></a>").join("") +
+          arc.map((e) => "<a class=\"need-item\" href=\"" + epLink(e.id, "tracking") + "\"><div style=\"min-width:0\"><strong>" + esc(e.id) + "</strong><span>" + esc(e.title) + "</span></div></a>").join("") +
           "</div></details>";
       }
       const rej = eps.filter((e) => e.stage === "rejected");
       if (rej.length) {
         html += "<details class=\"rejected-list\"><summary>Rejected (" + rej.length + ")</summary><div class=\"rejected-items\">" +
-          rej.map((e) => "<a class=\"need-item\" href=\"" + epLink(e.id, "review") + "\"><div style=\"min-width:0\"><strong>" + esc(e.id) + "</strong><span>" + esc(e.title) + "</span></div><span class=\"need-arrow\">→</span></a>").join("") +
+          rej.map((e) => "<a class=\"need-item\" href=\"" + epLink(e.id, "review") + "\"><div style=\"min-width:0\"><strong>" + esc(e.id) + "</strong><span>" + esc(e.title) + "</span></div></a>").join("") +
           "</div></details>";
       }
     }
@@ -443,7 +451,7 @@
     if (!el) return;
     let t;
     try { t = await GET("/api/telegram/status"); } catch (e) { return; }
-    if (!t.configured) { el.innerHTML = "<div class=\"panel small muted\" style=\"margin-bottom:16px\">Telegram approvals: add <code>TELEGRAM_BOT_TOKEN</code> to .env.local and restart the dashboard.</div>"; return; }
+    if (!t.configured) { el.innerHTML = "<div class=\"panel small muted\" style=\"margin-bottom:16px\">Telegram approvals: add <code>TELEGRAM_BOT_TOKEN</code> to this channel's .env file and restart the dashboard.</div>"; return; }
     if (!t.paired) {
       el.innerHTML = "<div class=\"panel gate\" style=\"margin-bottom:16px\"><h2>Link Telegram</h2><p>Send this code to your bot" + (t.bot ? " <b>@" + esc(t.bot) + "</b>" : "") +
         " in Telegram: <span class=\"tg-code\">" + esc(t.pair_code) + "</span></p><p class=\"small muted\">Only the chat that sends this code can approve. Refresh this page after sending.</p></div>";
@@ -1532,7 +1540,7 @@
     const due = rows.filter((r) => (r.d.metrics_due || []).length);
     if (due.length) {
       html += "<section class=\"needs-strip\"><h2>Numbers due</h2><div class=\"needs-list\">" + due.map((r) =>
-        "<a class=\"need-item\" href=\"" + epLink(r.d.id, "tracking") + "\"><div style=\"min-width:0\"><strong>Add " + esc(r.d.metrics_due.join(", ")) + " numbers</strong><span>" + esc(r.d.title) + "</span></div><span class=\"need-arrow\">→</span></a>").join("") +
+        "<a class=\"need-item\" href=\"" + epLink(r.d.id, "tracking") + "\"><div style=\"min-width:0\"><strong>Add " + esc(r.d.metrics_due.join(", ")) + " numbers</strong><span>" + esc(r.d.title) + "</span></div></a>").join("") +
         "</div></section>";
     }
     const cols = ["views", "reach", "shares", "saves", "follows"];
@@ -1750,7 +1758,7 @@
       document.title = c.name + " · Reelsmith";
       const b = $("#brand-name"); if (b) b.textContent = c.name;
       const h = $("#brand-handle"); if (h) h.textContent = c.handle || "";
-      const back = $("#hub-link"); if (back && c.hub) { back.href = c.hub; back.hidden = false; }
+      ["#hub-link", "#hub-link-2"].forEach((q) => { const back = $(q); if (back && c.hub) { back.href = c.hub; back.hidden = false; } });
       document.body.classList.toggle("no-share", !c.share);
     }).catch(() => {});
     loadEpisodes().catch((e) => toast(e.message)).finally(() => {

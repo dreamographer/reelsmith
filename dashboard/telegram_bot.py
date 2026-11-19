@@ -1,6 +1,6 @@
 """Telegram approvals for one Reelsmith channel. Stdlib only.
 
-The dashboard long-polls the Telegram Bot API (no public URL needed). Token: TELEGRAM_BOT_TOKEN in ROOT/.env.local
+The dashboard long-polls the Telegram Bot API (no public URL needed). Token: TELEGRAM_BOT_TOKEN in the channel's .env
 (read here, never logged). Only the founder's paired chat is obeyed: the dashboard shows a 6-digit pairing code; the
 founder sends it to the bot once and that chat_id is saved in dashboard-data/telegram.json. Everything else is ignored.
 
@@ -77,7 +77,7 @@ class TelegramBot:
     def call(self, method, params=None, files=None, timeout=60):
         tok = self.token()
         if not tok:
-            raise RuntimeError("TELEGRAM_BOT_TOKEN missing in .env.local")
+            raise RuntimeError("TELEGRAM_BOT_TOKEN missing in the channel .env")
         url = API.format(token=tok, method=method)
         if files:
             boundary = uuid.uuid4().hex

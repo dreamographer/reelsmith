@@ -113,6 +113,16 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/", "/index.html"):
                 with open(os.path.join(ENGINE, "hub", "index.html"), "rb") as f:
                     return self.send(200, f.read(), "text/html; charset=utf-8")
+            if path == "/static/style.css":           # one stylesheet shared with the channel dashboards
+                with open(os.path.join(ENGINE, "dashboard", "static", "style.css"), "rb") as f:
+                    return self.send(200, f.read(), "text/css; charset=utf-8")
+            if path.startswith("/engine/fonts/"):
+                name = os.path.basename(path)
+                fp = os.path.join(ENGINE, "brand", "fonts", name)
+                if name.endswith(".ttf") and os.path.isfile(fp):
+                    with open(fp, "rb") as f:
+                        return self.send(200, f.read(), "font/ttf")
+                return self.send(404, {"error": "not found"})
             if path == "/api/channels":
                 return self.send(200, [summary(c) for c in channels.all_channels()])
             if path == "/api/doctor":

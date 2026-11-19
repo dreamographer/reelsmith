@@ -127,6 +127,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, [summary(c) for c in channels.all_channels()])
             if path == "/api/doctor":
                 return self.send(200, channels.doctor())
+            if path == "/api/keys":                   # per channel: which of its own keys are set (never the values)
+                return self.send(200, [{"slug": c["slug"], "name": c.get("name"), "file": f"channels/{c['slug']}/.env",
+                                        "checks": channels.channel_checks(c["slug"])} for c in channels.all_channels()])
             self.send(404, {"error": "not found"})
         except Exception as e:
             self.send(500, {"error": f"{type(e).__name__}: {e}"})

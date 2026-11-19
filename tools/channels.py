@@ -132,10 +132,19 @@ def doctor(slug=None):
         ("Moda CLI, logged in", moda, "install the moda CLI and log in: needed for image styles and AI clips. Code-only styles work without it", False),
         ("ELEVENLABS_API_KEY", has("ELEVENLABS_API_KEY"), "put it in .env: needed for the narration voice", True),
     ]
-    if slug:
-        checks += [
-            ("IG_TOKEN + IG_USER_ID", has("IG_TOKEN") and has("IG_USER_ID"), f"put both in channels/{slug}/.env: needed to post and to pull stats", False),
-            ("cloudflared", which("cloudflared"), "only for posting to Instagram from here: install Cloudflare's `cloudflared` (no account needed)", False),
-            ("TELEGRAM_BOT_TOKEN", has("TELEGRAM_BOT_TOKEN"), f"optional: approvals on the phone. A bot per channel, in channels/{slug}/.env", False),
-        ]
-    return [{"name": n, "ok": bool(ok), "hint": h, "required": req} for n, ok, h, req in checks]
+    out = [{"name": n, "ok": bool(ok), "hint": h, "required": req} for n, ok, h, req in checks]
+    return out + (channel_checks(slug) if slug else [])
+
+
+def channel_checks(slug):
+    """One channel's own keys: set or not set. They live in channels/<slug>/.env (a shared .env value also counts)."""
+    ch = CHANNELS / slug
+    has = lambda k: env_has(ch / ".env", k) or env_has(ENGINE / ".env", k)
+    where = f"channels/{slug}/.env"
+    checks = [
+        ("Instagram token (IG_TOKEN)", has("IG_TOKEN"), f"put it in {where}: needed to post and to pull view counts"),
+        ("Instagram account id (IG_USER_ID)", has("IG_USER_ID"), f"put it in {where}: the numeric id of the channel's account"),
+        ("cloudflared", bool(shutil.which("cloudflared")), "install Cloudflare's cloudflared (free, no account): needed to post from this computer"),
+        ("Telegram bot (TELEGRAM_BOT_TOKEN)", has("TELEGRAM_BOT_TOKEN"), f"put it in {where}: approve storyboards and videos from the phone"),
+    ]
+    return [{"name": n, "ok": bool(ok), "hint": h, "required": False} for n, ok, h in checks]

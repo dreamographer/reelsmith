@@ -39,6 +39,7 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
       <h2 class="section-title">This computer</h2>
       <p class="section-note">What is installed and connected on this machine. Keys are never shown. The steps for each are in SETUP.md.</p>
       <div class="check-list" id="checks"><div class="check-row"><span></span><span class="hint">Checking…</span></div></div>
+      <div id="keys"></div>
     </main>
   </div>
 </div>
@@ -138,7 +139,21 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
     } catch (e) { $("#checks").innerHTML = "<div class=\"check-row\"><span></span><span class=\"err\">" + esc(e.message) + "</span></div>"; }
   }
 
+  async function keys() {
+    try {
+      const list = await api("/api/keys");
+      $("#keys").innerHTML = list.map((ch) =>
+        "<h2 class=\"section-title\">Keys for " + esc(ch.name) + "</h2>" +
+        "<p class=\"section-note\">These belong to this channel only. Open <code>" + esc(ch.file) + "</code> in a text editor, fill the line, save. Nothing here is required to make videos; Instagram is needed to post and to see view counts.</p>" +
+        "<div class=\"check-list\">" + ch.checks.map((c) =>
+          "<div class=\"check-row\"><span class=\"dot " + (c.ok ? "ok" : "opt") + "\"></span><b>" + esc(c.name) + "</b>" +
+          "<span class=\"hint\">" + (c.ok ? "" : esc(c.hint)) + "</span>" +
+          "<span class=\"pill " + (c.ok ? "posted" : "waiting") + "\">" + (c.ok ? "Set" : "Not set") + "</span></div>").join("") + "</div>").join("");
+    } catch (e) { /* an older hub without this route: leave the section out */ }
+  }
+
   $("#add-top").onclick = openForm;
+  keys();
   load(); doctor();
   setInterval(() => { if (!formOpen && document.visibilityState === "visible") load(); }, 15000);
 })();

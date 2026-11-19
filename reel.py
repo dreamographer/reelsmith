@@ -3,7 +3,7 @@
 
   python reel.py channels                     list channels (* = the current one)
   python reel.py use <slug>                   choose the channel that later commands work on
-  python reel.py new "Channel name" [--handle @x] [--language Malayalam --code ml] [--niche "..."]
+  python reel.py new "Channel name" [--handle @x] [--language Malayalam] [--niche "..."]
   python reel.py doctor [--json]              what is installed and connected on this machine
   python reel.py <tool> [args...]             run tools/<tool>.py for the current channel, e.g.
                                                 python reel.py storyboard e003-my-topic --scene 4 --note "..."
@@ -68,7 +68,7 @@ def main():
         ap.add_argument("name")
         ap.add_argument("--handle", default="")
         ap.add_argument("--language", default="English")
-        ap.add_argument("--code", default="en")
+        ap.add_argument("--code", default="", help="only for a language that is not in the built-in list")
         ap.add_argument("--niche", default="")
         ap.add_argument("--about", default="")
         a = ap.parse_args(args[1:])

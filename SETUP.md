@@ -78,7 +78,7 @@ After each one, run `python reel.py doctor` again. Do not move on with a red ite
 1. Start the app: `python start.py` (or ask the owner to double-click `start.command` on macOS, `start.bat` on
    Windows, or run `./start.sh` on Linux). The home page opens at http://127.0.0.1:8780.
 2. The owner clicks **Add a channel** and fills name, handle, language and what it is about. (From a terminal:
-   `python reel.py new "Name" --handle @x --language Malayalam --code ml --niche "..."`.)
+   `python reel.py new "Name" --handle @x --language Malayalam --niche "..."`.)
 3. Open `channels/<slug>/CHANNEL.md`. Every line marked `ASK` is a question for the owner. Ask them a few at a
    time, in plain words, and write the answers into the file:
    - who watches, and why they would follow

@@ -66,6 +66,15 @@ CHANNEL = _channel if _channel is not None else _NoChannel()
 HAS_CHANNEL = _channel is not None
 
 
+def channel_info():
+    """channel.json of the current channel as a dict ({} when there is none)."""
+    import json
+    try:
+        return json.loads((CHANNEL / "channel.json").read_text(encoding="utf-8")) if HAS_CHANNEL else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def brand(rel):
     """A brand file: the channel's own copy (channels/<slug>/brand/...) if it has one, else the shared one."""
     if HAS_CHANNEL and (CHANNEL / "brand" / rel).exists():

@@ -129,6 +129,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {"error": "not found"})
             if path == "/api/channels":
                 return self.send(200, [summary(c) for c in channels.all_channels()])
+            if path == "/api/languages":
+                return self.send(200, sorted(channels.LANGUAGES))
             if path == "/api/doctor":
                 return self.send(200, channels.doctor())
             if path == "/api/keys":                   # per channel: which of its own keys are set (never the values)

@@ -56,6 +56,8 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
     return d;
   }
   let formOpen = false;
+  let LANGS = ["English"];
+  api("/api/languages").then((l) => { LANGS = l; }).catch(() => {});
 
   function card(c) {
     const inner =
@@ -107,21 +109,26 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
       "<div class=\"hub-fields\">" +
         "<label>Channel name<input type=\"text\" name=\"name\" required maxlength=\"60\"></label>" +
         "<label>Instagram handle<input type=\"text\" name=\"handle\" maxlength=\"40\" placeholder=\"@yourchannel\"></label>" +
-        "<label>Language of the videos<input type=\"text\" name=\"language\" maxlength=\"30\" placeholder=\"Malayalam\"></label>" +
-        "<label>Language code<input type=\"text\" name=\"language_code\" maxlength=\"5\" placeholder=\"ml\"></label>" +
+        "<label>Language of the videos<select name=\"language\" id=\"lang-select\">" + LANGS.map((l) => "<option" + (l === "English" ? " selected" : "") + ">" + esc(l) + "</option>").join("") + "<option value=\"__other\">Another language…</option></select></label>" +
+        "<label id=\"lang-other\" hidden>Which language?<input type=\"text\" name=\"language_other\" maxlength=\"30\"></label>" +
         "<label class=\"wide\">What it is about<input type=\"text\" name=\"niche\" maxlength=\"120\" placeholder=\"Purana and temple-legend stories\"></label>" +
       "</div>" +
       "<div class=\"btn-row\"><button class=\"btn btn-gold\" type=\"submit\">Create channel</button><button class=\"btn btn-ghost\" type=\"button\" id=\"cancel\">Cancel</button></div>" +
       "<p class=\"err\" id=\"form-err\" role=\"alert\"></p></form>";
     $("#new input").focus();
     $("#new").scrollIntoView({ block: "nearest" });
+    $("#lang-select").onchange = (ev) => { const o = ev.target.value === "__other"; $("#lang-other").hidden = !o; if (o) $("#lang-other input").focus(); };
     $("#cancel").onclick = () => { formOpen = false; $("#form-slot").innerHTML = ""; };
     $("#new").onsubmit = async (ev) => {
       ev.preventDefault();
       const f = ev.target, btn = f.querySelector("button[type=submit]");
       btn.disabled = true; btn.textContent = "Creating…";
       try {
-        const c = await api("/api/channels", Object.fromEntries(new FormData(f).entries()));
+        const body = Object.fromEntries(new FormData(f).entries());
+        if (body.language === "__other") body.language = (body.language_other || "").trim();
+        delete body.language_other;
+        if (!body.language) throw new Error("Type the language of the videos.");
+        const c = await api("/api/channels", body);
         formOpen = false; $("#form-slot").innerHTML = "";
         await load();
         if (c.running) location.href = c.url;

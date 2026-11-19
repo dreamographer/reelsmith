@@ -146,7 +146,7 @@ Run from this folder. Do not start a command with `cd`. Use the Read, Write and 
 ```bash
 python start.py                                   # home page + every channel dashboard
 python reel.py doctor                             # what is installed and connected (no key is shown)
-python reel.py channels | use <slug> | new "Name" --handle @x --language Hindi --code hi
+python reel.py channels | use <slug> | new "Name" --handle @x --language Hindi
 python reel.py script_len <episode>               # length check; must say OK before the storyboard gate
 python reel.py storyboard <episode>               # character sheet + missing frames (or code stills)
 python reel.py storyboard <episode> --scene 4 --note "what to change"

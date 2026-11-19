@@ -18,6 +18,28 @@ CHANNELS = ENGINE / "channels"
 TEMPLATE = ENGINE / "channel-template"
 FIRST_PORT = 8781
 
+# Languages offered when a channel is made, with the two-letter code the voice service wants. Nobody types the code.
+LANGUAGES = {
+    "English": "en", "Hindi": "hi", "Malayalam": "ml", "Tamil": "ta", "Telugu": "te", "Kannada": "kn", "Marathi": "mr",
+    "Bengali": "bn", "Gujarati": "gu", "Punjabi": "pa", "Urdu": "ur", "Odia": "or", "Assamese": "as", "Nepali": "ne",
+    "Sinhala": "si", "Arabic": "ar", "Persian": "fa", "Turkish": "tr", "Spanish": "es", "Portuguese": "pt",
+    "French": "fr", "German": "de", "Italian": "it", "Dutch": "nl", "Polish": "pl", "Russian": "ru", "Ukrainian": "uk",
+    "Indonesian": "id", "Malay": "ms", "Filipino": "fil", "Vietnamese": "vi", "Thai": "th", "Japanese": "ja",
+    "Korean": "ko", "Chinese": "zh", "Swahili": "sw",
+}
+
+
+def language_code(language, given=""):
+    """The code for a language name. A code that was given wins; an unknown language gets none (the voice service then
+    detects the language from the text, and CHANNEL.md asks the owner to confirm)."""
+    if (given or "").strip():
+        return given.strip().lower()
+    want = (language or "").strip().lower()
+    for name, code in LANGUAGES.items():
+        if name.lower() == want:
+            return code
+    return ""
+
 
 def slugify(s):
     s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode()
@@ -71,14 +93,15 @@ def create(name, handle="", language="", language_code="", niche="", about=""):
         slug, k = f"{base}-{k}", k + 1
     d = CHANNELS / slug
     shutil.copytree(TEMPLATE, d)
+    language_code_for = globals()["language_code"](language.strip() or "English", language_code)
     info = {"name": name, "handle": handle.strip(), "language": language.strip() or "English",
-            "language_code": (language_code.strip() or "en").lower(), "niche": niche.strip(), "about": about.strip(),
+            "language_code": language_code_for, "niche": niche.strip(), "about": about.strip(),
             "port": next_port(), "autostart": True, "setup": "draft",
             "created_at": dt.datetime.now().astimezone().isoformat(timespec="seconds")}
     (d / "channel.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
     md = (d / "CHANNEL.md").read_text(encoding="utf-8")
     for k_, v in (("{{NAME}}", name), ("{{HANDLE}}", handle or "(not set)"), ("{{LANGUAGE}}", info["language"]),
-                  ("{{LANGUAGE_CODE}}", info["language_code"]), ("{{NICHE}}", niche or "(not set)"), ("{{ABOUT}}", about or "(not set)")):
+                  ("{{LANGUAGE_CODE}}", info["language_code"] or "not in the list: ASK the owner and write the code into channel.json"), ("{{NICHE}}", niche or "(not set)"), ("{{ABOUT}}", about or "(not set)")):
         md = md.replace(k_, v)
     (d / "CHANNEL.md").write_text(md, encoding="utf-8")
     if (d / "env.example").exists():

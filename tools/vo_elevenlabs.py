@@ -45,7 +45,7 @@ def words_from_alignment(al):
 DEFAULT_VOICE = "pNInz6obpgDQGcFmaJgB"
 
 
-def resolve_voice(ep, lang="ml"):
+def resolve_voice(ep, lang=None):
     """Episode override (status.json) → channel default (settings.json) → built-in default, per language."""
     key = "voice_en" if lang == "en" else "voice"
     for f in (ep / "status.json", ROOT / "settings.json"):
@@ -89,12 +89,16 @@ def main():
     ap.add_argument("episode")
     ap.add_argument("--voice", default=None)
     ap.add_argument("--model", default="eleven_v4")
-    ap.add_argument("--lang", default="ml")
+    ap.add_argument("--lang", default=None, help="language code; default: the channel's (channel.json language_code)")
     ap.add_argument("--stability", type=float, default=0.5)
     a = ap.parse_args()
 
     ep = episode(a.episode)
-    a.voice = a.voice or resolve_voice(ep, a.lang)
+    from _paths import channel_info
+    ch_lang = channel_info().get("language_code") or None
+    second = a.lang if a.lang and a.lang != ch_lang else None            # a second-language take uses its own voice key
+    a.lang = a.lang or ch_lang                                           # None: the voice service detects the language
+    a.voice = a.voice or resolve_voice(ep, second)
     text = (ep / "vo.txt").read_text().strip()
     try:
         voices = {k.upper(): v for k, v in json.loads((ep / "voices.json").read_text()).items()}

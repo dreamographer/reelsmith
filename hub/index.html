@@ -37,7 +37,7 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
       <div id="form-slot"></div>
 
       <h2 class="section-title">This computer</h2>
-      <p class="section-note">What is installed and connected on this machine. Keys are never shown. The steps for each are in SETUP.md.</p>
+      <p class="section-note">What is installed and connected on this machine. Click a line for the steps to set it up. Keys are saved on this computer only and are never shown again.</p>
       <div class="check-list" id="checks"><div class="check-row"><span></span><span class="hint">Checking…</span></div></div>
       <div id="keys"></div>
     </main>
@@ -136,13 +136,74 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
     };
   }
 
+  // ---------- check lines that open into step-by-step instructions ----------
+  const openGuides = new Set();
+  // a link like /#steps/<channel>/telegram (or /#steps/pc/ffmpeg) opens that guide and scrolls to it
+  const wanted = (location.hash.match(/^#steps\/([a-z0-9-]+)\/([a-z_]+)$/) || []).slice(1).join(":");
+  if (wanted) openGuides.add(wanted);
+  let jumped = false;
+  function jump() {
+    if (jumped || !wanted) return;
+    const el = document.querySelector("details.check-item[data-gid=\"" + wanted + "\"]");
+    if (el) { jumped = true; el.scrollIntoView({ block: "start" }); }
+  }
+  // step text: `code`, **bold** and [text](https://link); everything else is shown as written
+  const rich = (t) => esc(t).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, "<a href=\"$2\" target=\"_blank\" rel=\"noopener noreferrer\">$1 ↗</a>");
+  function checkHtml(c, slug, shared) {
+    const g = c.guide || { steps: [] };
+    const id = (slug || "pc") + ":" + c.id;
+    const pill = c.ok ? "<span class=\"pill posted\">" + (shared ? "Ready" : "Set") + "</span>"
+      : "<span class=\"pill " + (c.required ? "ready" : "waiting") + "\">" + (shared ? (c.required ? "Needed" : "Optional") : "Not set") + "</span>";
+    let body = "<p class=\"g-why\">" + esc(g.why || "") + (g.time ? " <span class=\"muted\">Takes " + esc(g.time) + ".</span>" : "") + "</p>" +
+      "<ol class=\"g-steps\">" + g.steps.map((x) => "<li>" + rich(x) + "</li>").join("") + "</ol>";
+    if (g.key) {
+      body += "<form class=\"g-save\" data-key=\"" + esc(g.key) + "\" data-slug=\"" + esc(g.scope === "channel" ? slug || "" : "") + "\" data-test=\"" + esc(g.test || "") + "\">" +
+        "<label>" + (c.ok ? "Replace the saved value" : "Paste it here") + "<input type=\"password\" name=\"value\" autocomplete=\"off\" spellcheck=\"false\" placeholder=\"" + (c.ok ? "A value is saved. Paste a new one to replace it." : "Paste, then press Save") + "\"></label>" +
+        "<div class=\"btn-row\"><button class=\"btn btn-gold btn-small\" type=\"submit\">Save</button>" +
+        (g.test ? "<button class=\"btn btn-small\" type=\"button\" data-run-test>Test</button>" : "") + "</div>" +
+        "<p class=\"g-result\" role=\"status\"></p></form>";
+    }
+    if (c.ok && g.after) body += "<p class=\"g-after\">" + esc(g.after) + "</p>";
+    return "<details class=\"check-item\" data-gid=\"" + esc(id) + "\"" + (openGuides.has(id) ? " open" : "") + "><summary class=\"check-row\"><span class=\"dot " + (c.ok ? "ok" : c.required ? "bad" : "opt") + "\"></span><b>" + esc(c.name) + "</b>" +
+      "<span class=\"hint\">" + (c.ok ? "" : esc(c.hint)) + "</span><span class=\"g-open\">" + (c.ok ? "Steps" : "How to set it up") + "</span>" + pill + "</summary><div class=\"g-body\">" + body + "</div></details>";
+  }
+  function bindGuides(root) {
+    root.querySelectorAll("details.check-item").forEach((d) => { d.ontoggle = () => { if (d.open) openGuides.add(d.dataset.gid); else openGuides.delete(d.dataset.gid); }; });
+    root.querySelectorAll("form.g-save").forEach((f) => {
+      const out = f.querySelector(".g-result");
+      const say = (t, ok) => { out.textContent = t; out.className = "g-result " + (ok ? "ok" : "err"); };
+      f.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const v = f.elements.value.value.trim();
+        if (!v) return say("Paste the value first.", false);
+        try {
+          await api("/api/keys/set", { key: f.dataset.key, value: v, slug: f.dataset.slug || null });
+          f.elements.value.value = "";
+          said[f.dataset.key + "|" + f.dataset.slug] = { t: f.dataset.test ? "Saved. Testing…" : "Saved.", ok: true };
+          if (f.dataset.test) { const r = await api("/api/keys/test", { what: f.dataset.test, slug: f.dataset.slug || null }); said[f.dataset.key + "|" + f.dataset.slug] = { t: "Saved. " + r.detail, ok: r.ok }; }
+          await refreshChecks();
+        } catch (e) { say(e.message, false); }
+      };
+      const tb = f.querySelector("[data-run-test]");
+      if (tb) tb.onclick = async () => {
+        say("Testing…", true);
+        try { const r = await api("/api/keys/test", { what: f.dataset.test, slug: f.dataset.slug || null }); said[f.dataset.key + "|" + f.dataset.slug] = { t: r.detail, ok: r.ok }; await refreshChecks(); }
+        catch (e) { say(e.message, false); }
+      };
+      const kept = said[f.dataset.key + "|" + f.dataset.slug];
+      if (kept) say(kept.t, kept.ok);
+    });
+  }
+  const said = {};                                  // last save/test result per key, kept across a redraw
+  async function refreshChecks() { await Promise.all([doctor(), keys()]); }
+
   async function doctor() {
     try {
       const list = await api("/api/doctor");
-      $("#checks").innerHTML = list.map((c) =>
-        "<div class=\"check-row\"><span class=\"dot " + (c.ok ? "ok" : c.required ? "bad" : "opt") + "\"></span><b>" + esc(c.name) + "</b>" +
-        "<span class=\"hint\">" + (c.ok ? "" : esc(c.hint)) + "</span>" +
-        "<span class=\"pill " + (c.ok ? "posted" : c.required ? "ready" : "waiting") + "\">" + (c.ok ? "Ready" : c.required ? "Needed" : "Optional") + "</span></div>").join("");
+      $("#checks").innerHTML = list.map((c) => checkHtml(c, null, true)).join("");
+      bindGuides($("#checks"));
+      jump();
     } catch (e) { $("#checks").innerHTML = "<div class=\"check-row\"><span></span><span class=\"err\">" + esc(e.message) + "</span></div>"; }
   }
 
@@ -151,11 +212,10 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
       const list = await api("/api/keys");
       $("#keys").innerHTML = list.map((ch) =>
         "<h2 class=\"section-title\">Keys for " + esc(ch.name) + "</h2>" +
-        "<p class=\"section-note\">These belong to this channel only. Open <code>" + esc(ch.file) + "</code> in a text editor, fill the line, save. Nothing here is required to make videos; Instagram is needed to post and to see view counts.</p>" +
-        "<div class=\"check-list\">" + ch.checks.map((c) =>
-          "<div class=\"check-row\"><span class=\"dot " + (c.ok ? "ok" : "opt") + "\"></span><b>" + esc(c.name) + "</b>" +
-          "<span class=\"hint\">" + (c.ok ? "" : esc(c.hint)) + "</span>" +
-          "<span class=\"pill " + (c.ok ? "posted" : "waiting") + "\">" + (c.ok ? "Set" : "Not set") + "</span></div>").join("") + "</div>").join("");
+        "<p class=\"section-note\">These belong to this channel only. Click a line for the steps. Nothing here is required to make videos; Instagram is needed to post and to see view counts.</p>" +
+        "<div class=\"check-list\" id=\"keys-" + esc(ch.slug) + "\">" + ch.checks.map((c) => checkHtml(c, ch.slug, false)).join("") + "</div>").join("");
+      bindGuides($("#keys"));
+      jump();
     } catch (e) { /* an older hub without this route: leave the section out */ }
   }
 

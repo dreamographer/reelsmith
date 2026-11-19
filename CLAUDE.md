@@ -27,7 +27,7 @@ panel of a channel dashboard (which starts you in this folder with a context lin
 | `hub.py`, `hub/` | home page: the list of channels, add a channel, this computer's check list |
 | `reel.py` | command line: choose a channel, run a tool, check the machine |
 | `dashboard/` | one channel's dashboard (server, UI, chat runner, Telegram approvals). One process per channel |
-| `tools/` | the pipeline scripts. `_paths.py` decides which channel a command works on |
+| `tools/` | the pipeline scripts. `_paths.py` decides which channel a command works on. `guides.py` holds the setup steps for every key and tool |
 | `brand/` | shared guides and assets: `ART-STYLE.md`, storytelling guides, fonts, music bed, examples, style samples |
 | `channel-template/` | what a new channel starts from |
 | `channels/<slug>/` | one channel. **Not in git.** See below |
@@ -118,6 +118,15 @@ hand over to the right tool for the style, so the same commands and buttons work
   stop; a later `CONFIRMED: <same label>` authorises that one action once. In a terminal, ask in words and wait.
 - Rough costs: narration about 1 ElevenLabs credit per character of `vo.txt`; a Moda frame about 10 credits; an AI
   clip about 100; a clip made straight from text about 330 (`clips --direct`).
+
+**Every key and tool comes with its steps**
+- When the engine gains a new key, service or program, the same change adds its guide to `tools/guides.py` (why,
+  how long, numbered steps a first-timer can follow exactly, where the value goes, a live test in
+  `tools/key_check.py` when the service allows a free read-only one), its line in the check list
+  (`tools/channels.py`), and its line in `.env.example` or `channel-template/env.example`. The home page shows the
+  guide under the check with a paste box and a Test button. A check with no guide cannot be listed.
+- Write steps as single actions with the exact names of menus and buttons, say what the person should see when it
+  worked, and never tell them to open a hidden file when the paste box can save the value.
 
 **Posting**
 - Never post anywhere yourself. Publishing happens through the dashboard's Publish button or its daily job, and only

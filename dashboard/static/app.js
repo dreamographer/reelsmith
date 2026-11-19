@@ -524,7 +524,7 @@
     if (!el) return;
     let t;
     try { t = await GET("/api/telegram/status"); } catch (e) { return; }
-    if (!t.configured) { el.innerHTML = "<div class=\"panel small muted\" style=\"margin-bottom:16px\">Telegram approvals: add <code>TELEGRAM_BOT_TOKEN</code> to this channel's .env file and restart the dashboard.</div>"; return; }
+    if (!t.configured) { el.innerHTML = "<div class=\"panel small muted\" style=\"margin-bottom:16px\">Approve from your phone with Telegram: not set up yet. " + (state.channel && state.channel.hub ? "<a href=\"" + esc(state.channel.hub) + "/#steps/" + esc(state.channel.slug) + "/telegram\">Show me the steps</a>" : "The steps are on the home page, under this channel's keys.") + "</div>"; return; }
     if (!t.paired) {
       el.innerHTML = "<div class=\"panel gate\" style=\"margin-bottom:16px\"><h2>Link Telegram</h2><p>Send this code to your bot" + (t.bot ? " <b>@" + esc(t.bot) + "</b>" : "") +
         " in Telegram: <span class=\"tg-code\">" + esc(t.pair_code) + "</span></p><p class=\"small muted\">Only the chat that sends this code can approve. Refresh this page after sending.</p></div>";

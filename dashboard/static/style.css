@@ -633,3 +633,31 @@ button.round-btn:disabled { opacity: .3; cursor: default; }
 .ar-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px 20px; margin-top: 12px; }
 .ar-item .box-head { align-items: flex-start; margin-bottom: 8px; }
 .ar-item .textbox { max-height: 220px; }
+
+/* ---------- check lines that open into step-by-step instructions ---------- */
+.check-item { border-top: 1px solid var(--line); }
+.check-item:first-child { border-top: 0; }
+.check-item > summary { list-style: none; cursor: pointer; border-top: 0; grid-template-columns: 22px minmax(0, 1fr) minmax(0, 2fr) auto auto; }
+.check-item > summary::-webkit-details-marker { display: none; }
+.check-item > summary:hover, .check-item[open] > summary { background: var(--panel-2); }
+.g-open { font-size: .82rem; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.check-item[open] .g-open { visibility: hidden; }
+.g-body { padding: 4px 18px 22px 52px; background: var(--panel-2); font-size: .92rem; }
+.g-why { margin: 0 0 12px; max-width: 70ch; line-height: 1.6; }
+.g-steps { margin: 0 0 16px; padding-left: 22px; max-width: 74ch; display: flex; flex-direction: column; gap: 9px; line-height: 1.6; }
+.g-steps li { padding-left: 4px; }
+.g-steps li::marker { font-weight: 600; }
+.g-steps code, .g-why code { background: var(--panel); border-radius: 6px; padding: 2px 7px; font-size: .86em; user-select: all; }
+.g-steps a { text-decoration: underline; text-underline-offset: 3px; }
+.g-save { max-width: 560px; display: flex; flex-direction: column; gap: 10px; }
+.g-save label { display: flex; flex-direction: column; gap: 6px; font-size: .84rem; font-weight: 560; }
+.g-save input[type=password] { height: 40px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: 0 12px; font: inherit; font-weight: 400; }
+.g-save input[type=password]:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+.g-result { margin: 0; min-height: 1.4em; font-size: .88rem; line-height: 1.5; }
+.g-result.err { color: var(--red, #e5604a); }
+.g-after { margin: 14px 0 0; color: var(--muted); font-size: .88rem; }
+@media (max-width: 720px) {
+  .check-item > summary { grid-template-columns: 22px minmax(0, 1fr) auto; }
+  .check-item > summary .hint, .check-item > summary .g-open { display: none; }
+  .g-body { padding-left: 18px; }
+}

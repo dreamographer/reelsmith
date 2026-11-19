@@ -60,6 +60,9 @@ Steps to give the owner:
   `ELEVENLABS_API_KEY=...`. The voice itself is chosen later in the dashboard.
 - **Moda.** Install the CLI, run `moda login`, then `moda doctor`. Credits are spent per image and per clip; the
   dashboard shows the estimate before a batch.
+The home page shows the same steps under each line of its check list, with a box to paste the key and a Test
+button (the text lives in `tools/guides.py`). Send the owner there first; the notes below are the short version.
+
 - **Instagram.** Needs a Professional (Creator or Business) account. In Meta for Developers: create an app with the
   Instagram use case, add the account, and generate an access token that may read the account, read insights,
   publish content and manage comments. Put the token in the channel's `.env` as `IG_TOKEN` and the account's

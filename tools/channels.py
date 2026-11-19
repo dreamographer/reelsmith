@@ -149,27 +149,106 @@ def doctor(slug=None):
     ch = CHANNELS / slug if slug else None
     has = lambda k: env_has(ENGINE / ".env", k) or bool(ch and env_has(ch / ".env", k))
     checks = [
-        ("python libraries", libs, "run: python start.py   (it installs them into .venv)", True),
-        ("ffmpeg", which("ffmpeg") and which("ffprobe"), "install ffmpeg and make sure it is on PATH", True),
-        ("Chrome / Chromium / Edge", chrome, "install one, or set CHROME_PATH in .env (captions are rendered with it)", True),
-        ("Claude Code CLI", which("claude"), "install Claude Code and log in; the dashboard chat and the daily runner use it", True),
-        ("node + npx", which("node") and which("npx"), "install Node.js 20+ (only for the old explainer render)", False),
-        ("Moda CLI, logged in", moda, "install the moda CLI and log in: needed for image styles and AI clips. Code-only styles work without it", False),
-        ("ELEVENLABS_API_KEY", has("ELEVENLABS_API_KEY"), "put it in .env: needed for the narration voice", True),
+        ("libs", "Python libraries", libs, "run: python start.py   (it installs them into .venv)", True),
+        ("ffmpeg", "ffmpeg", which("ffmpeg") and which("ffprobe"), "install ffmpeg and make sure it is on PATH", True),
+        ("chrome", "Chrome / Chromium / Edge", chrome, "install one, or set CHROME_PATH in .env (captions are rendered with it)", True),
+        ("claude", "Claude Code", which("claude"), "install Claude Code and log in; the dashboard chat and the daily runner use it", True),
+        ("node", "Node.js", which("node") and which("npx"), "install Node.js 20+ (only for the old explainer render)", False),
+        ("moda", "Moda, logged in", moda, "needed for image styles and AI clips. Code-only styles work without it", False),
+        ("elevenlabs", "ElevenLabs key", has("ELEVENLABS_API_KEY"), "needed for the narration voice", True),
     ]
-    out = [{"name": n, "ok": bool(ok), "hint": h, "required": req} for n, ok, h, req in checks]
-    return out + (channel_checks(slug) if slug else [])
+    return [_check(*c) for c in checks] + (channel_checks(slug) if slug else [])
+
+
+def _check(gid, name, ok, hint, required):
+    """One line of a check list. Its guide must exist: a key or tool without instructions cannot be listed."""
+    from guides import GUIDES
+    g = GUIDES[gid]
+    return {"id": gid, "name": name, "ok": bool(ok), "hint": hint, "required": required,
+            "guide": {"why": g["why"], "time": g.get("time", ""), "steps": g["steps"], "key": g.get("key"),
+                      "scope": g.get("scope"), "test": g.get("test"), "after": g.get("after", "")}}
 
 
 def channel_checks(slug):
     """One channel's own keys: set or not set. They live in channels/<slug>/.env (a shared .env value also counts)."""
     ch = CHANNELS / slug
     has = lambda k: env_has(ch / ".env", k) or env_has(ENGINE / ".env", k)
-    where = f"channels/{slug}/.env"
     checks = [
-        ("Instagram token (IG_TOKEN)", has("IG_TOKEN"), f"put it in {where}: needed to post and to pull view counts"),
-        ("Instagram account id (IG_USER_ID)", has("IG_USER_ID"), f"put it in {where}: the numeric id of the channel's account"),
-        ("cloudflared", bool(shutil.which("cloudflared")), "install Cloudflare's cloudflared (free, no account): needed to post from this computer"),
-        ("Telegram bot (TELEGRAM_BOT_TOKEN)", has("TELEGRAM_BOT_TOKEN"), f"put it in {where}: approve storyboards and videos from the phone"),
+        ("ig_token", "Instagram token", has("IG_TOKEN"), "needed to post and to pull view counts"),
+        ("ig_user_id", "Instagram account id", has("IG_USER_ID"), "found for you when you test the token"),
+        ("cloudflared", "cloudflared", bool(shutil.which("cloudflared")), "free, no account: needed to post from this computer"),
+        ("telegram", "Telegram bot", has("TELEGRAM_BOT_TOKEN"), "approve storyboards and videos from the phone"),
     ]
-    return [{"name": n, "ok": bool(ok), "hint": h, "required": False} for n, ok, h in checks]
+    return [_check(gid, n, ok, h, False) for gid, n, ok, h in checks]
+
+
+# Keys the home page may save, and where each lives. Nothing else can be written through it.
+SAVABLE = {"ELEVENLABS_API_KEY": "shared", "IG_TOKEN": "channel", "IG_USER_ID": "channel", "TELEGRAM_BOT_TOKEN": "channel"}
+
+
+def env_set(key, value, slug=None):
+    """Save KEY=value in the right .env (the channel's, or the shared one). Other lines are kept as they are.
+    The value is never returned or logged."""
+    if key not in SAVABLE:
+        raise ValueError("this key cannot be saved from here")
+    value = (value or "").strip().strip('"').strip("'")
+    if not value or len(value) > 800 or any(c in value for c in "\r\n\0 \t#"):
+        raise ValueError("That does not look like a key: it must be one line with no spaces. Copy it again.")
+    if key == "IG_USER_ID" and not value.isdigit():
+        raise ValueError("The account id is a number only.")
+    if SAVABLE[key] == "channel":
+        if not slug or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug) or not (CHANNELS / slug / "channel.json").is_file():
+            raise ValueError("unknown channel")
+        path = CHANNELS / slug / ".env"
+    else:
+        path = ENGINE / ".env"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    done = False
+    for n, line in enumerate(lines):
+        if line.strip().startswith(key + "=") or line.strip().lstrip("#").strip().startswith(key + "="):
+            if not done:
+                lines[n] = f"{key}={value}"
+                done = True
+            elif line.strip().startswith(key + "="):
+                lines[n] = "# " + key + "= (an older line, replaced above)"
+    if not done:
+        lines.append(f"{key}={value}")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+    return True
+
+
+def key_test(what, slug=None):
+    """Run tools/key_check.py for one service. Read-only. On a working Instagram token the account id is saved too."""
+    import sys
+    if what not in ("elevenlabs", "instagram", "telegram"):
+        raise ValueError("unknown test")
+    if slug and not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug):
+        raise ValueError("unknown channel")
+    if what != "elevenlabs" and (not slug or not (CHANNELS / slug / "channel.json").is_file()):
+        raise ValueError("unknown channel")
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    for k in SAVABLE:                              # test what is in the files now, not what this process started with
+        env.pop(k, None)
+    if slug:
+        env["REELSMITH_CHANNEL"] = slug
+    else:
+        env.pop("REELSMITH_CHANNEL", None)
+    try:
+        r = subprocess.run([sys.executable, str(ENGINE / "tools" / "key_check.py"), what], capture_output=True, text=True,
+                           timeout=90, env=env, cwd=str(ENGINE))
+        out = json.loads((r.stdout or "").strip().splitlines()[-1])
+    except (subprocess.TimeoutExpired, ValueError, IndexError, OSError):
+        return {"ok": False, "detail": "The test did not finish. Try again in a moment."}
+    if what == "instagram" and out.get("ok") and str(out.get("id") or "").isdigit() and not env_has(CHANNELS / slug / ".env", "IG_USER_ID"):
+        env_set("IG_USER_ID", str(out["id"]), slug)
+        out["detail"] += " The account id was saved for you."
+    return {"ok": bool(out.get("ok")), "detail": out.get("detail", "")}

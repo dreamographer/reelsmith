@@ -151,6 +151,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, {"ok": True})
                 threading.Thread(target=lambda: (time.sleep(0.3), os.kill(os.getpid(), signal.SIGTERM)), daemon=True).start()
                 return
+            if path == ["api", "keys", "set"]:        # the value goes into the .env file and is never sent back
+                channels.env_set(str(body.get("key", "")), str(body.get("value", "")), body.get("slug") or None)
+                return self.send(200, {"ok": True})
+            if path == ["api", "keys", "test"]:
+                return self.send(200, channels.key_test(str(body.get("what", "")), body.get("slug") or None))
             if path == ["api", "channels"]:
                 c = channels.create(body.get("name", ""), body.get("handle", ""), body.get("language", ""),
                                     body.get("language_code", ""), body.get("niche", ""), body.get("about", ""))

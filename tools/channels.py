@@ -43,6 +43,8 @@ def all_channels():
 
 def port_free(port):
     with socket.socket() as s:
+        if os.name != "nt":                       # as the server does: a port just released is free again at once
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind(("127.0.0.1", port))
             return True

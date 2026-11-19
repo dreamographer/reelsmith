@@ -1457,7 +1457,8 @@ def review_episode(ep, gate, state, note=""):
     return out
 
 
-def tg_approve(ep, gate):
+def tg_approve(ep, gate, trial=None):
+    """trial ("off", "manual", "auto"): the owner's choice of normal or trial reel, made on the Telegram button."""
     x = derive(ep)
     st = x["status"]
     if st.get("posted_at"):
@@ -1468,6 +1469,8 @@ def tg_approve(ep, gate):
         raise RuntimeError("storyboard frames are not ready")
     if gate == "video" and not x["videos"]:
         raise RuntimeError("no video rendered yet")
+    if gate == "video" and trial in ("off", "manual", "auto"):
+        update_status(ep, lambda s_: s_.setdefault("publish", {}).__setitem__("trial", trial), event="publish:trial", note=f"{trial}, via Telegram")
     review_episode(ep, gate, "approved", "via Telegram")
 
 
@@ -1513,7 +1516,9 @@ def tg_notify(ep, what):
                     TG.video_ready(ep, os.path.join(ROOT, ep, fv))
             elif what == "published":
                 st = load_status(ep)
-                TG.send(f"✅ Posted: {episode_title(ep, st)}\n{st.get('ig_url') or ''}\n\nPin the sources comment and switch on the AI label in the app.")
+                tr = {"manual": "\n\n🧪 Trial reel: only people who do not follow you see it. To share it with everyone, open it in the Instagram app.",
+                      "auto": "\n\n🧪 Trial reel: Instagram shares it with everyone if it does well."}.get(st.get("trial"), "")
+                TG.send(f"✅ Posted: {episode_title(ep, st)}\n{st.get('ig_url') or ''}{tr}\n\nPin the sources comment and switch on the AI label in the app.")
         except Exception as e:
             runner_log(f"{ep}: telegram {what} failed: {e}")
     threading.Thread(target=go, daemon=True).start()

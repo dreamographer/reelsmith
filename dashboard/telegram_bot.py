@@ -12,6 +12,7 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -152,9 +153,9 @@ class TelegramBot:
         title = self.hooks["title"](ep)
         prev = os.path.join(self.data, f"tg-preview-{ep}.mp4")
         # bots may upload up to 50 MB: a 720p preview of the final
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", video_path, "-vf", "scale=720:-2", "-c:v",
-                        "h264_videotoolbox", "-b:v", "2500k", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", prev],
-                       timeout=600)
+        subprocess.run([shutil.which("ffmpeg") or "ffmpeg", "-y", "-loglevel", "error", "-i", video_path, "-vf", "scale=720:-2",
+                        "-c:v", "libx264", "-preset", "veryfast", "-b:v", "2500k", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                        "-b:a", "128k", "-movflags", "+faststart", prev], timeout=900)
         cap = ""
         cp = os.path.join(self.root, ep, "caption.txt")
         if os.path.isfile(cp):
@@ -167,8 +168,11 @@ class TelegramBot:
             pass
         if cap:
             self.send("Caption:\n\n" + cap)
-        self.send(f"Approve “{title}”? Approving publishes it to Instagram right away.",
-                  [[{"text": "✅ Approve & publish", "callback_data": f"ap:video:{ep}"}],
+        self.send(f"Approve “{title}”? Approving publishes it to Instagram right away. Choose how. "
+                  "A trial reel is shown only to people who do not follow you, and this cannot be changed after posting.",
+                  [[{"text": "✅ Approve & publish (normal reel)", "callback_data": f"ap:video:{ep}"}],
+                   [{"text": "🧪 Publish as trial, I share it later", "callback_data": f"at:video:{ep}"}],
+                   [{"text": "🧪 Publish as trial, auto-share if it does well", "callback_data": f"aa:video:{ep}"}],
                    [{"text": "✏️ Changes", "callback_data": f"ch:video:{ep}"}]])
         return True
 
@@ -197,16 +201,19 @@ class TelegramBot:
                 self.call("answerCallbackQuery", {"callback_query_id": cb["id"]})
             except Exception:
                 pass
-            m = re.fullmatch(r"(ap|ch):(script|video):(e\d{3}-[a-z0-9-]+)", data)
-            if not m:
+            m = re.fullmatch(r"(ap|at|aa|ch):(script|video):(e\d{3}-[a-z0-9-]+)", data)
+            if not m or (m.group(1) in ("at", "aa") and m.group(2) != "video"):
                 return
             kind, gate, ep = m.groups()
             label = "storyboard" if gate == "script" else "video"
-            if kind == "ap":
+            if kind in ("ap", "at", "aa"):
+                trial = {"ap": "off", "at": "manual", "aa": "auto"}[kind] if gate == "video" else None
+                how = {"off": "Publishing now as a normal reel.", "manual": "Publishing now as a trial reel. Share it with everyone later in the Instagram app.",
+                       "auto": "Publishing now as a trial reel. Instagram shares it with everyone if it does well.", None: ""}[trial]
                 try:
-                    self.hooks["approve"](ep, gate)
+                    self.hooks["approve"](ep, gate, trial)
                     self.send(f"✅ {label.capitalize()} approved: {self.hooks['title'](ep)}. " +
-                              ("Making the video now; I'll send it when it's ready." if gate == "script" else "Publishing now."))
+                              ("Making the video now; I'll send it when it's ready." if gate == "script" else how))
                 except Exception as e:
                     self.send(f"Could not approve: {e}")
             else:

@@ -66,6 +66,11 @@ def main():
     scenes = json.loads((sb / "scenes.json").read_text())
     style_name, style = style_of(sb, a.style)
     print(f"art style: {style_name}", flush=True)
+    if MODES[style_name]["frames"] == "film":      # a web page captured frame by frame: the note goes into the page
+        if a.characters:
+            sys.exit("film styles have no character sheet: the cast is drawn in storyboard/film/")
+        os.execv(sys.executable, [sys.executable, str(ENGINE / "tools/film_scenes.py"), a.episode, "--stills"]
+                 + (["--scene", str(a.scene)] if a.scene is not None else []))
     if MODES[style_name]["frames"] == "code":      # drawn in code: no image model, the note goes into the scene code
         if a.characters:
             sys.exit("the code style has no character sheet: figures live in storyboard/code/")

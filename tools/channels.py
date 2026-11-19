@@ -155,6 +155,8 @@ def doctor(slug=None):
         ("claude", "Claude Code", which("claude"), "install Claude Code and log in; the dashboard chat and the daily runner use it", True),
         ("node", "Node.js", which("node") and which("npx"), "install Node.js 20+ (only for the old explainer render)", False),
         ("moda", "Moda, logged in", moda, "needed for image styles and AI clips. Code-only styles work without it", False),
+        ("lemo", "Film-style library", (ENGINE / "vendor" / "lemo-opuscar" / "node_modules" / "playwright-core").is_dir(),
+         "14 more all-code art styles; optional", False),
         ("elevenlabs", "ElevenLabs key", has("ELEVENLABS_API_KEY"), "needed for the narration voice", True),
     ]
     return [_check(*c) for c in checks] + (channel_checks(slug) if slug else [])

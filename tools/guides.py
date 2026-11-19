@@ -75,6 +75,18 @@ GUIDES = {
             "Restart this app: `python start.py --restart`. The image styles then appear in the style picker.",
         ],
     },
+    "lemo": {
+        "why": "Adds 14 more art styles drawn in code (shadow puppetry, paper-cut, ink wash, woodcut, stained glass, watercolor and others) from the free Lemo-Opuscar library. No credits. The other styles work without it.",
+        "time": "5 minutes, free; needs Node.js and git, about 60 MB",
+        "steps": [
+            "Make sure the Node.js line above says Ready.",
+            "Open a terminal in the Reelsmith folder and run `python reel.py lemo fetch`. It downloads the library into the `vendor` folder and installs two small packages.",
+            "When it says `ready`, restart this app: `python start.py --restart`.",
+            "Open a channel, start a topic, and the style picker shows the new styles with `(film, all code)` in their names.",
+            "The library is by Lemomo (LemoLab). Its code is MIT; its style guides are free to use for making your own videos, commercial ones included, but may not be resold as part of another product. Its licence is in `vendor/lemo-opuscar/LICENSE`.",
+        ],
+        "after": "To see every style in the library: `python reel.py lemo list`.",
+    },
     "elevenlabs": {
         "why": "The narrator's voice. A video cannot be finished without it.",
         "time": "3 minutes; free plan gives a small monthly amount, a 60-second story uses about 900 credits",

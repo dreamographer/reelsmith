@@ -65,6 +65,7 @@ Inside an episode:
 | `storyboard/characters.txt`, `characters.png` | cast description and reference sheet (image styles) |
 | `storyboard/motion/sNN.json` | what moves in a frame (style `flat-coded`) |
 | `storyboard/code/cast.py`, `sNN.py` | the drawing code (the all-code styles) |
+| `storyboard/film/index.html` + `.js` | the page that draws every scene (the `film-<slug>` styles); `film/check/` holds your own check sheets |
 | `assets/clips/cNN.mp4`, `assets/audio/vo.mp3`, `data/words.json` | clips, voice, word timings |
 | `eNNN-slug-vN-ig.mp4` | renders; a new render always gets the next free `-vN` |
 | `status.json` | review and posting state |
@@ -103,6 +104,12 @@ Defined in `tools/art_style.py`, described in `brand/ART-STYLE.md`. The owner pi
 | `flat`, `storybook`, `caricature` | image model | AI image-to-video | yes |
 | `flat-coded` | image model | coded motion (`tools/code_clips.py`) | yes, frames only |
 | `code` (paper puppet), `shadow` (shadow play), `blockprint` (four-ink print), `papercraft`, `stopmotion`, `collage`, `origami`, `clay` | drawn in code (`tools/puppet.py`) | rendered from the same code | no |
+
+| `film-<slug>` (14 styles from the Lemo-Opuscar library: shadow puppetry, paper-cut, ink wash, woodcut…) | one web page per episode in `storyboard/film/`, captured frame by frame (`tools/film_scenes.py`) | rendered from the same page | no, but needs `python reel.py lemo fetch` |
+
+`vendor/lemo-opuscar/` is someone else's library, fetched at a pinned version and not in git. Read its guides, never
+edit it, never copy its text or demo drawings into this repository or into an episode. For a film style use only the
+picture side of its guides; voice, music, sound, captions and mix stay with Reelsmith's tools.
 
 The dashboard shows the Moda styles only while the Moda CLI is installed and logged in. `storyboard` and `clips`
 hand over to the right tool for the style, so the same commands and buttons work for all of them.

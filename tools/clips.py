@@ -50,7 +50,7 @@ def main():
     style_name, style = style_of(sb)
     how = MODES[style_name]["clips"]
     if how != "ai" and not a.direct:               # motion made in code, no credits
-        tool, extra = ("code_clips.py", []) if how == "coded" else ("code_scenes.py", ["--clips"])
+        tool, extra = {"coded": ("code_clips.py", []), "film": ("film_scenes.py", ["--clips"])}.get(how, ("code_scenes.py", ["--clips"]))
         os.execv(sys.executable, [sys.executable, str(ENGINE / "tools" / tool), a.episode] + extra
                  + (["--scene", str(a.scene)] if a.scene is not None else []))
     base = style["motion"]

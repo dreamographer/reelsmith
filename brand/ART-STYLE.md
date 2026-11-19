@@ -155,3 +155,32 @@ Each would be a new entry in `tools/art_style.py` plus a renderer or a look. Lis
 - Test a cheaper model for direct clips before running a whole episode that way.
 - If the model keeps adding outlines or gradients, tighten `FLAT_LOOK` in `tools/art_style.py`, or generate one approved frame of our own and pass it as a second style reference.
 - Later: layered frames (background plate and characters generated separately) for real parallax and code animation.
+
+## `film-<slug>`: styles from the Lemo-Opuscar library
+
+Fourteen more all-code styles come from the Lemo-Opuscar library (github.com/lemomo-ai/lemo-opuscar, by Lemomo /
+LemoLab), fetched into `vendor/lemo-opuscar/` with `python reel.py lemo fetch`: shadow puppetry, red paper-cut,
+paper-cut lightbox, paper pop-up book, Chinese ink wash, ukiyo-e, woodcut, stained glass, gilded illumination, crayon
+picture book, watercolor, scratchboard long take, silhouette rhythm, vintage engraving collage. The library has 100;
+`python reel.py lemo list` shows all, and `PICKS` in `tools/lemo.py` decides which the picker offers.
+
+How they differ from the `tools/puppet.py` styles:
+
+| | puppet styles (`code`, `shadow`, `clay`…) | film styles (`film-…`) |
+|---|---|---|
+| Drawn with | Python shapes, one module per scene | one web page for the episode: canvas, WebGL, three.js |
+| Look | one drawing, re-inked by a "look" | written for the style from its guide: real light, texture, jointed figures |
+| Render | about 85 s for a 6 s clip | about 18 s for a 6 s clip |
+| Effort for Claude | small | large: the style guide is long and the page is real animation code |
+
+Rules for a film-style episode:
+
+- The look comes from `vendor/lemo-opuscar/styles/<slug>/STYLE.md`. Follow its materials, colour, motion, camera and
+  pitfalls sections. Its sound section does not apply: Reelsmith's own voice, sound effects and mix are used.
+- Those guides were written for wide 1920x1080 films. A reel is 1080x1920: compose upright, subject at least a third
+  of the frame height, nothing important in the bottom 420 px (captions).
+- A style's demo film is an example of technique. Never reuse its story, characters, drawings or text.
+- The channel's respect rules for pictures still apply (CHANNEL.md).
+- Check your own work before the owner sees it: `python reel.py film_scenes <episode> --sheet` gives one picture a
+  second per scene; look for a subject that is too small, stiff poses, blank frames, same-colour overlaps.
+- Not tested yet on a full episode (19 Nov 2026): only the render path was tested, with a small starter scene.

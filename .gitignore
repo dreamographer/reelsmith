@@ -20,3 +20,6 @@ Thumbs.db
 
 # built on macOS only (optional share menu)
 tools/bin/
+
+# third-party libraries fetched at a pinned version (python reel.py lemo fetch); they keep their own licences
+vendor/

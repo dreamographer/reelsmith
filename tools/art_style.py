@@ -147,6 +147,38 @@ INFO = [
 ]
 
 
+# `film-<slug>`: styles from the Lemo-Opuscar library (tools/lemo.py). Each scene is drawn as a web page (canvas, WebGL)
+# and captured frame by frame (tools/film_scenes.py). No image model. Listed only while the library is fetched.
+def _film_styles():
+    import json
+    try:
+        import lemo
+    except ImportError:
+        return
+    if not lemo.ready():
+        return
+    at = next((i for i, it in enumerate(INFO) if it["id"] == "caricature"), len(INFO))
+    for slug in lemo.PICKS:
+        p = lemo.LIB / "styles" / slug / "style.json"
+        if not p.exists():
+            continue
+        try:
+            meta = json.loads(p.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        sid = "film-" + slug
+        STYLES[sid] = STYLES["flat"]
+        MODES[sid] = {"frames": "film", "clips": "film", "slug": slug}
+        uses = ", ".join(meta.get("uses", [])[:3])
+        INFO.insert(at, {"id": sid, "label": f"{meta.get('en', slug)} (film, all code)", "cost": "0 credits", "poster": slug,
+                         "about": f"Drawn in the browser and captured frame by frame. {('Suits: ' + uses + '. ') if uses else ''}"
+                                  "Richer light and jointed figures; takes Claude longer to write."})
+        at += 1
+
+
+_film_styles()
+
+
 def style_of(storyboard_dir, override=None):
     """Return (name, blocks) for an episode's storyboard folder. `override` also saves the choice."""
     p = pathlib.Path(storyboard_dir) / "style.txt"

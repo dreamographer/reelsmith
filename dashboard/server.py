@@ -366,6 +366,11 @@ def styles_payload():
     for it in STYLE_INFO:
         img, vid = os.path.join(base, it["id"] + ".jpg"), os.path.join(base, it["id"] + ".mp4")
         needs_moda = "moda" in (STYLE_MODES[it["id"]]["frames"], ) or STYLE_MODES[it["id"]]["clips"] == "ai"
+        poster = it.get("poster")              # a film style: the library's own poster of its demo film
+        if poster and not os.path.isfile(img) and os.path.isfile(os.path.join(ENGINE, "vendor", "lemo-opuscar", "styles", poster, "poster.jpg")):
+            out.append({**it, **STYLE_MODES[it["id"]], "sample": f"/lemo-poster/{poster}.jpg", "sample_video": None,
+                        "needs_moda": False, "available": True})
+            continue
         out.append({**it, **STYLE_MODES[it["id"]], "sample": media_url(img) if os.path.isfile(img) else None,
                     "sample_video": media_url(vid) if os.path.isfile(vid) else None,
                     "needs_moda": needs_moda, "available": moda or not needs_moda})
@@ -416,6 +421,22 @@ def style_brief(style):
                 "storyboard/code/sNN.py per scene with tools/puppet.py (pattern: brand/examples/code-scene-s03.py). Then run "
                 "python reel.py storyboard <this episode> (it renders the stills), LOOK at every still, and fix the "
                 "drawing until each scene reads clearly before you stop.")
+    elif how["frames"] == "film":
+        lib = "vendor/lemo-opuscar"
+        txt += (f" This is a FILM style from the Lemo-Opuscar library: NO image model, skip storyboard/characters.txt and Moda. "
+                f"Every scene is drawn in one web page and captured frame by frame. Read, in this order: {lib}/styles/{how['slug']}/STYLE.md "
+                f"(the look: follow its materials, colour, motion, camera and pitfalls sections), {lib}/DIRECTOR.md sections on camera and "
+                f"performance, {lib}/TECHNIQUE.md section on frame-by-frame rendering, and {lib}/core/README.md (the page contract). "
+                f"For a worked example run `python reel.py lemo demo {how['slug']}` and read {lib}/styles/{how['slug']}/demo/ (do not copy "
+                "its story, characters or drawings: write this episode's own). Use only the picture side of those guides: voice, "
+                "music, sound effects, captions and the final mix are made by Reelsmith's own tools as in docs/PRODUCTION.md, and "
+                "the frame is a 1080x1920 reel, so compose for upright: subject large, in the middle two thirds, nothing important in "
+                "the bottom 420 px where captions go. scenes.json still needs n, vo, en, sfx and a one-line `prompt`. Copy "
+                "brand/examples/film-scene/ to storyboard/film/ and write ONE page for all scenes (index.html?scene=<n>&dur=<seconds>; "
+                "cast and props drawn once as functions with pose arguments). Then run python reel.py storyboard <this episode> "
+                "(it renders the stills) and python reel.py film_scenes <this episode> --sheet (one picture a second per scene, in "
+                "storyboard/film/check/). LOOK at every still and sheet and fix the page until each scene reads clearly, figures "
+                "act (anticipation, action, follow-through) and nothing is blank, before you stop.")
     elif how["clips"] == "coded":
         txt += (" The clips for this style are coded, not AI: after the frames exist, look at each frame and write "
                 "storyboard/motion/sNN.json (what sways, breathes, flickers, drifts; keys in tools/code_clips.py, example "
@@ -1046,6 +1067,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if method == "GET" and path.startswith("/media/"):
                 return self.serve_file(path[len("/media/"):], ROOT, listing=True)
+            if method == "GET" and path.startswith("/lemo-poster/"):       # only a style's poster, nothing else from vendor/
+                slug = path[len("/lemo-poster/"):].removesuffix(".jpg")
+                if not re.fullmatch(r"[a-z0-9-]+", slug):
+                    return self.send_json({"error": "not found"}, 404)
+                return self.serve_file("poster.jpg", os.path.join(ENGINE, "vendor", "lemo-opuscar", "styles", slug))
             if method == "GET" and path.startswith("/engine/"):
                 return self.serve_file(path[len("/engine/"):], os.path.join(ENGINE, "brand"))
             if method == "GET" and (path == "/" or path == "/index.html"):

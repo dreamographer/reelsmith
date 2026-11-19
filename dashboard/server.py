@@ -450,7 +450,10 @@ def episode_summary(ep_id):
     return {"id": ep_id, "title": x["title"], "stage": x["stage"], "stage_index": x["stage_index"],
             "needs_you": x["needs_you"], "needs_what": x["needs_what"], "updated_at": updated_at(ep_id),
             "thumb": thumb_url(ep_id), "purana": x["purana"], "style": x["style"], "archived": bool(x["status"].get("archived")),
-            "final_video": media_url(os.path.join(ROOT, ep_id, fv)) if fv else None}
+            "final_video": media_url(os.path.join(ROOT, ep_id, fv)) if fv else None,
+            "posted_at": x["status"].get("posted_at"),
+            "views": next((m.get("views") for m in reversed(x["status"].get("metrics") or [])
+                           if m.get("views") is not None), None)}
 
 
 

@@ -5,6 +5,8 @@
   python start.py --setup-only    only create .venv and install the libraries
   python start.py --no-browser    do not open the browser
   python start.py --port 8780     home page port (channel dashboards use the ports in their channel.json)
+  python start.py --stop          stop a running Reelsmith (home page and channel dashboards)
+  python start.py --restart       stop it and start again (after an update)
 
 First run creates .venv/ next to this file and installs requirements.txt into it. Needs Python 3.10 or newer.
 Stop with Ctrl-C (or close the window): the channel dashboards stop with it.
@@ -54,7 +56,20 @@ def main():
     if "--setup-only" in args:
         print("Setup done. Start with:  python start.py")
         return 0
-    cmd = [py, str(ENGINE / "hub.py")] + [a for a in args if a != "--setup-only"]
+    port = args[args.index("--port") + 1] if "--port" in args else "8780"
+    if "--stop" in args or "--restart" in args:
+        import time
+        import urllib.request
+        try:
+            urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/api/shutdown", data=b"{}",
+                                                          headers={"Content-Type": "application/json"}), timeout=5)
+            print("Stopped the running Reelsmith.")
+            time.sleep(2.5)
+        except Exception:
+            print("Nothing was running on port " + port + ".")
+        if "--stop" in args:
+            return 0
+    cmd = [py, str(ENGINE / "hub.py")] + [a for a in args if a not in ("--setup-only", "--stop", "--restart")]
     try:
         return subprocess.call(cmd, cwd=str(ENGINE), env=dict(os.environ, PYTHONUTF8="1"))
     except KeyboardInterrupt:

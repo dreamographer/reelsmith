@@ -138,6 +138,10 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}") if n else {}
             if self.headers.get("Origin") and not self.headers["Origin"].startswith(("http://127.0.0.1", "http://localhost")):
                 return self.send(403, {"error": "local use only"})
+            if path == ["api", "shutdown"]:            # python start.py --stop / --restart
+                self.send(200, {"ok": True})
+                threading.Thread(target=lambda: (time.sleep(0.3), os.kill(os.getpid(), signal.SIGTERM)), daemon=True).start()
+                return
             if path == ["api", "channels"]:
                 c = channels.create(body.get("name", ""), body.get("handle", ""), body.get("language", ""),
                                     body.get("language_code", ""), body.get("niche", ""), body.get("about", ""))

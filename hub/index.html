@@ -29,16 +29,16 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
     </header>
     <main class="hub-main">
       <div class="page-head">
-        <h1>Channels</h1>
+        <div><h1>Your channels</h1><p class="lede">Every channel has its own dashboard, schedule and keys.</p></div>
         <div class="btn-row"><button class="btn btn-gold" id="add-top" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add channel</button></div>
       </div>
-      <div class="tiles" id="tiles"></div>
+      <div class="stats row" id="tiles"></div>
       <div class="hub-grid" id="grid"><div class="ch-card"><span class="ch-meta">Loading…</span></div></div>
       <div id="form-slot"></div>
 
       <h2 class="section-title">This computer</h2>
-      <p class="section-note">What is installed and connected. Red is needed, yellow is optional. Keys are never shown. Steps are in SETUP.md.</p>
-      <div class="checks" id="checks"><div class="check"><span class="hint">Checking…</span></div></div>
+      <p class="section-note">What is installed and connected on this machine. Keys are never shown. The steps for each are in SETUP.md.</p>
+      <div class="check-list" id="checks"><div class="check-row"><span></span><span class="hint">Checking…</span></div></div>
     </main>
   </div>
 </div>
@@ -70,8 +70,8 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
     return "<a class=\"ch-card\" href=\"" + esc(c.url) + "\"><span class=\"ch-open\">" + OPEN + "</span>" + inner +
       "<div class=\"ch-stats\"><div><b>" + c.episodes + "</b><span>episodes</span></div><div><b>" + c.posted + "</b><span>posted</span></div></div></a>";
   }
-  function tile(cap, cls, n, note) {
-    return "<div class=\"tile\"><div class=\"tile-cap " + cls + "\">" + cap + "</div><div class=\"tile-body\"><span class=\"tile-num\">" + n + "</span><span class=\"tile-note\">" + note + "</span></div></div>";
+  function tile(cap, n, note, hi) {
+    return "<div class=\"stat" + (hi ? " hi" : "") + "\"><span class=\"stat-top\"><span>" + cap + "</span></span><span class=\"stat-num\">" + n + "</span><span class=\"stat-note\">" + note + "</span></div>";
   }
 
   async function load() {
@@ -81,9 +81,9 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
     const needs = sum("needs");
     $("#needs-num").textContent = needs;
     $("#needs-count").classList.toggle("has", needs > 0);
-    $("#tiles").innerHTML = list.length ? tile("Channels", "blue", list.length, list.filter((c) => c.running).length + " running") +
-      tile("Waiting for you", "yellow", needs, needs === 1 ? "decision" : "decisions") +
-      tile("Episodes", "orange", sum("episodes"), "across channels") + tile("Posted", "green", sum("posted"), "reels") : "";
+    $("#tiles").innerHTML = list.length ? tile("Waiting for you", needs, needs === 1 ? "decision" : "decisions", needs > 0) +
+      tile("Channels", list.length, list.filter((c) => c.running).length + " running") +
+      tile("Episodes", sum("episodes"), "across channels") + tile("Posted", sum("posted"), "reels") : "";
     $("#grid").innerHTML = list.map(card).join("") +
       "<button class=\"ch-card ch-add\" id=\"add\" type=\"button\"><span class=\"plus\">" + PLUS + "</span>Add a channel</button>";
     if (!list.length && !formOpen) openForm();
@@ -132,9 +132,10 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
     try {
       const list = await api("/api/doctor");
       $("#checks").innerHTML = list.map((c) =>
-        "<div class=\"check\"><span class=\"dot " + (c.ok ? "ok" : c.required ? "bad" : "opt") + "\"></span><div><b>" + esc(c.name) + "</b>" +
-        "<span class=\"hint\">" + (c.ok ? "Ready" : esc(c.hint)) + "</span></div></div>").join("");
-    } catch (e) { $("#checks").innerHTML = "<div class=\"check\"><span class=\"err\">" + esc(e.message) + "</span></div>"; }
+        "<div class=\"check-row\"><span class=\"dot " + (c.ok ? "ok" : c.required ? "bad" : "opt") + "\"></span><b>" + esc(c.name) + "</b>" +
+        "<span class=\"hint\">" + (c.ok ? "" : esc(c.hint)) + "</span>" +
+        "<span class=\"pill " + (c.ok ? "posted" : c.required ? "ready" : "waiting") + "\">" + (c.ok ? "Ready" : c.required ? "Needed" : "Optional") + "</span></div>").join("");
+    } catch (e) { $("#checks").innerHTML = "<div class=\"check-row\"><span></span><span class=\"err\">" + esc(e.message) + "</span></div>"; }
   }
 
   $("#add-top").onclick = openForm;

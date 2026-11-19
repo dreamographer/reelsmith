@@ -396,51 +396,89 @@
   }
 
   // ---------- board ----------
+  // ---------- channel home: summary, what is waiting, views chart, every episode in one table ----------
+  const ARROW = "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M8 16 16 8M9 8h7v7\"/></svg>";
+  const SEARCH = "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m20 20-4.2-4.2\"/></svg>";
+  function epGroup(e) { return e.needs_you ? "waiting" : e.stage === "posted" ? "posted" : e.stage === "ready" ? "ready" : "making"; }
+  const GROUP_LABEL = { waiting: "Waiting for you", making: "In production", ready: "Ready to post", posted: "Posted" };
+  function viewsChart(posted) {
+    const rows = posted.filter((e) => e.views != null).sort((a, b) => String(a.posted_at).localeCompare(String(b.posted_at))).slice(-8);
+    if (!rows.length) return "<p class=\"muted small\" style=\"margin:auto 0\">Views appear here after the first reel is posted and its numbers are pulled.</p>";
+    const max = Math.max.apply(null, rows.map((e) => e.views)) || 1;
+    return "<div class=\"bars\">" + rows.map((e) =>
+      "<a class=\"bar-col\" href=\"" + epLink(e.id, "tracking") + "\" title=\"" + esc(e.title) + "\"><span class=\"bar-val\">" + num(e.views) + "</span>" +
+      "<i style=\"height:" + Math.max(4, Math.round(e.views / max * 100)) + "%\"></i><span class=\"bar-lab\">" + esc(e.id.slice(0, 4)) + "</span></a>").join("") + "</div>";
+  }
+  function epRow(e) {
+    const g = epGroup(e);
+    const thumb = e.thumb ? "<img src=\"" + esc(e.thumb) + "\" alt=\"\" loading=\"lazy\">" : "<span class=\"ep-nothumb\"></span>";
+    return "<a class=\"ep-row\" href=\"" + epLink(e.id, e.needs_you ? NEEDS_TAB[e.needs_what] : "") + "\">" +
+      "<span class=\"ep-cell ep-title\">" + thumb + "<span><b>" + esc(e.title) + "</b><small>" + esc(e.id.slice(0, 4)) + "</small></span></span>" +
+      "<span class=\"ep-cell\"><span class=\"pill " + g + "\">" + esc(e.needs_you ? (NEEDS_LABEL[e.needs_what] || "Take a look") : (STAGE_LABEL[e.stage] || e.stage)) + "</span></span>" +
+      "<span class=\"ep-cell muted hide-s\">" + esc(e.style || "–") + "</span>" +
+      "<span class=\"ep-cell num hide-s\">" + (e.views != null ? num(e.views) : "–") + "</span>" +
+      "<span class=\"ep-cell muted hide-s\">" + esc(ago(e.updated_at)) + "</span>" +
+      "<span class=\"ep-cell ep-go\"><span class=\"round-btn\">" + ARROW + "</span></span></a>";
+  }
+  function drawEpTable() {
+    const el = $("#ep-table");
+    if (!el) return;
+    const f = state.boardFilter || "all", q = (state.boardQuery || "").trim().toLowerCase();
+    const live = state.episodes.filter((e) => !["archived", "rejected"].includes(e.stage));
+    const list = live.filter((e) => (f === "all" || epGroup(e) === f) && (!q || (e.title + " " + e.id).toLowerCase().includes(q)));
+    el.innerHTML = list.length
+      ? "<div class=\"ep-head-row\"><span>Episode</span><span>Status</span><span class=\"hide-s\">Style</span><span class=\"num hide-s\">Views</span><span class=\"hide-s\">Updated</span><span></span></div>" + list.map(epRow).join("")
+      : "<p class=\"muted\" style=\"padding:28px 20px;margin:0\">" + (live.length ? "No episode matches. Clear the search or pick another filter." : "No episodes yet. Find topics, queue one, and start it from the Topics page.") + "</p>";
+    $$("[data-filter]").forEach((b) => b.classList.toggle("on", b.dataset.filter === f));
+  }
   async function renderBoard(fromPoll) {
+    if (fromPoll && document.activeElement && document.activeElement.id === "ep-search") { drawEpTable(); return; }
     if (!fromPoll) await loadEpisodes();
     const eps = state.episodes;
-    const needs = eps.filter((e) => e.needs_you);
-    let html = "<div class=\"page-head\"><h1>Board</h1><div class=\"btn-row\">" +
-      "<span id=\"find-wrap\"><button class=\"btn btn-gold\" id=\"find-topics\" type=\"button\">Find topics</button></span>" +
-      "<a class=\"btn\" href=\"#/topics\">New episode from topic</a></div></div>" +
-      "<div id=\"find-status\"></div><div id=\"tg-panel\"></div>";
     const live = eps.filter((e) => !["archived", "rejected"].includes(e.stage));
-    const making = live.filter((e) => !["ready", "posted"].includes(e.stage)).length;
-    const tile = (cap, cls, n, note, href) => "<a class=\"tile\" href=\"" + href + "\"><div class=\"tile-cap " + cls + "\">" + cap + "</div><div class=\"tile-body\"><span class=\"tile-num\">" + n + "</span><span class=\"tile-note\">" + note + "</span></div></a>";
-    html += "<div class=\"tiles\">" +
-      tile("Waiting for you", "yellow", needs.length, needs.length === 1 ? "decision" : "decisions", "#/board") +
-      tile("In production", "blue", making, making === 1 ? "episode" : "episodes", "#/board") +
-      tile("Ready to post", "orange", live.filter((e) => e.stage === "ready").length, "approved videos", "#/board") +
-      tile("Posted", "green", live.filter((e) => e.stage === "posted").length, "reels", "#/tracking") + "</div>";
+    const needs = live.filter((e) => e.needs_you);
+    const count = (g) => live.filter((e) => epGroup(e) === g).length;
+    const posted = live.filter((e) => e.stage === "posted");
+    const totalViews = posted.reduce((a, e) => a + (e.views || 0), 0);
+    const c = state.channel || {};
+    const stat = (g, n, note, href, hi) => "<a class=\"stat" + (hi ? " hi" : "") + "\" href=\"" + href + "\"><span class=\"stat-top\"><span>" + GROUP_LABEL[g] + "</span><span class=\"round-btn\">" + ARROW + "</span></span>" +
+      "<span class=\"stat-num\">" + n + "</span><span class=\"stat-note\">" + note + "</span></a>";
+    let html = "<div class=\"page-head\"><div><h1>" + esc(c.name || "Channel") + "</h1><p class=\"lede\">What is happening on this channel right now.</p></div><div class=\"btn-row\">" +
+      "<span id=\"find-wrap\"><button class=\"btn\" id=\"find-topics\" type=\"button\">Find topics</button></span>" +
+      "<a class=\"btn btn-gold\" href=\"#/topics\">New episode</a></div></div>" +
+      "<div id=\"find-status\"></div><div id=\"tg-panel\"></div>";
+    html += "<div class=\"over\"><div class=\"stats\">" +
+      stat("waiting", needs.length, needs.length === 1 ? "decision for you" : "decisions for you", "#/board", needs.length > 0) +
+      stat("making", count("making"), "being made", "#/board") +
+      stat("ready", count("ready"), "approved, not posted yet", "#/board") +
+      stat("posted", posted.length, num(totalViews) + " views in total", "#/tracking") + "</div>" +
+      "<section class=\"panel chart-card\"><div class=\"stat-top\"><span><b>Views</b> <span class=\"muted small\">latest reels</span></span><a class=\"round-btn inv\" href=\"#/tracking\" aria-label=\"Open tracking\">" + ARROW + "</a></div>" + viewsChart(posted) + "</section></div>";
     if (needs.length) {
-      html += "<section class=\"needs-strip\"><h2>Waiting for you</h2><div class=\"needs-list\">" +
-        needs.map((e) => "<a class=\"need-item\" href=\"" + epLink(e.id, NEEDS_TAB[e.needs_what]) + "\"><div style=\"min-width:0\"><strong>" +
-          esc(NEEDS_LABEL[e.needs_what] || "Take a look") + "</strong><span>" + esc(e.title) + "</span></div></a>").join("") +
+      html += "<section class=\"panel wait\"><div class=\"wait-head\"><span class=\"wait-num\">" + needs.length + "</span><span>" + (needs.length === 1 ? "decision is" : "decisions are") + " <em>waiting for you</em></span></div><div class=\"wait-list\">" +
+        needs.map((e) => "<a class=\"wait-row\" href=\"" + epLink(e.id, NEEDS_TAB[e.needs_what]) + "\"><span><b>" + esc(NEEDS_LABEL[e.needs_what] || "Take a look") + "</b><small>" + esc(e.title) + "</small></span><span class=\"round-btn inv\">" + ARROW + "</span></a>").join("") +
         "</div></section>";
     }
-    if (!eps.length) {
-      html += "<div class=\"empty\">No episodes yet. Press <b>Find topics</b>, then pick one on the Topics page.</div>";
-    } else {
-      html += "<div class=\"board\">" + STAGES.map((st) => {
-        const list = eps.filter((e) => e.stage === st);
-        return "<section class=\"col" + (list.length ? "" : " empty-col") + "\" title=\"" + STAGE_LABEL[st] + "\"><div class=\"col-head\"><h3>" + STAGE_LABEL[st] + "</h3><span class=\"col-count\">" + list.length + "</span></div>" +
-          list.map(cardHtml).join("") + "</section>";
-      }).join("") + "</div>";
-      const arc = eps.filter((e) => e.stage === "archived");
-      if (arc.length) {
-        html += "<details class=\"rejected-list\"><summary>Archived (" + arc.length + ")</summary><div class=\"rejected-items\">" +
-          arc.map((e) => "<a class=\"need-item\" href=\"" + epLink(e.id, "tracking") + "\"><div style=\"min-width:0\"><strong>" + esc(e.id) + "</strong><span>" + esc(e.title) + "</span></div></a>").join("") +
-          "</div></details>";
-      }
-      const rej = eps.filter((e) => e.stage === "rejected");
-      if (rej.length) {
-        html += "<details class=\"rejected-list\"><summary>Rejected (" + rej.length + ")</summary><div class=\"rejected-items\">" +
-          rej.map((e) => "<a class=\"need-item\" href=\"" + epLink(e.id, "review") + "\"><div style=\"min-width:0\"><strong>" + esc(e.id) + "</strong><span>" + esc(e.title) + "</span></div></a>").join("") +
-          "</div></details>";
-      }
+    html += "<div class=\"list-bar\"><h2>Episodes <span class=\"muted\">" + live.length + "</span></h2>" +
+      "<label class=\"search\">" + SEARCH + "<input id=\"ep-search\" type=\"text\" placeholder=\"Search episodes\" value=\"" + esc(state.boardQuery || "") + "\" aria-label=\"Search episodes\"></label>" +
+      "<div class=\"seg\">" + [["all", "All"], ["waiting", "Waiting"], ["making", "In production"], ["ready", "Ready"], ["posted", "Posted"]].map(([k, l]) =>
+        "<button type=\"button\" data-filter=\"" + k + "\">" + l + "</button>").join("") + "</div></div>" +
+      "<section class=\"ep-table\" id=\"ep-table\"></section>";
+    const arc = eps.filter((e) => e.stage === "archived");
+    if (arc.length) {
+      html += "<details class=\"rejected-list\"><summary>Archived (" + arc.length + ")</summary><div class=\"rejected-items\">" +
+        arc.map((e) => "<a class=\"need-item\" href=\"" + epLink(e.id, "tracking") + "\"><div style=\"min-width:0\"><strong>" + esc(e.id) + "</strong><span>" + esc(e.title) + "</span></div></a>").join("") +
+        "</div></details>";
+    }
+    const rej = eps.filter((e) => e.stage === "rejected");
+    if (rej.length) {
+      html += "<details class=\"rejected-list\"><summary>Rejected (" + rej.length + ")</summary><div class=\"rejected-items\">" +
+        rej.map((e) => "<a class=\"need-item\" href=\"" + epLink(e.id, "review") + "\"><div style=\"min-width:0\"><strong>" + esc(e.id) + "</strong><span>" + esc(e.title) + "</span></div></a>").join("") +
+        "</div></details>";
     }
     setMain(html);
-    // keep find-topics status if a scout job is running
+    drawEpTable();
+    $$("[data-filter]").forEach((b) => { b.onclick = () => { state.boardFilter = b.dataset.filter; drawEpTable(); }; });
+    $("#ep-search").oninput = (ev) => { state.boardQuery = ev.target.value; drawEpTable(); };
     const running = Object.keys(state.jobPollers).map((id) => state.jobCache[id]).find((j) => j && j.action === "scout_fetch");
     if (running) showFindStatus(running);
     $("#find-topics").onclick = findTopics;

@@ -525,6 +525,7 @@ def episode_detail(ep_id):
         fp = safe_path(f"{ep_id}/{f}") if f else None
         c["file_url"] = media_url(fp) if fp and os.path.isfile(fp) else None
         credits.append(c)
+    trial_default = ((load_settings().get("publish") or {}).get("trial")) or "off"
     photos = [media_url(p) for p in sorted(glob.glob(os.path.join(d, "assets", "photos", "*.jpg")))]
     videos = [{"name": v["name"], "url": media_url(v["path"]), "size_mb": round(v["size"] / 1048576, 1),
                "mtime": iso_from_ts(v["mtime"])} for v in x["videos"]]
@@ -534,7 +535,7 @@ def episode_detail(ep_id):
         kit_files = [{"name": n, "url": media_url(os.path.join(kit, n))} for n in sorted(os.listdir(kit))
                      if not n.startswith(".") and os.path.isfile(os.path.join(kit, n))]
     fv = x["final_video_name"]
-    return {"id": ep_id, "title": x["title"], "stage": x["stage"], "stage_index": x["stage_index"],
+    return {"trial_default": trial_default, "id": ep_id, "title": x["title"], "stage": x["stage"], "stage_index": x["stage_index"],
             "needs_you": x["needs_you"], "needs_what": x["needs_what"], "metrics_due": x["metrics_due"],
             "style": x["style"], "clips_done_flag": x["clips_done"],
             "status": x["status"], "files": files, "credits": credits, "photos": photos, "videos": videos,
@@ -774,6 +775,8 @@ class Jobs:
                     raise ApiError(400, "Already posted.")
                 if body.get("confirm") is not True:
                     raise ApiError(400, "publishing needs confirm")
+                if body.get("trial") not in (None, "off", "manual", "auto"):
+                    raise ApiError(400, "trial must be off, manual or auto")
             if action in ("build", "check", "snapshot", "render") and not is_purana(ep) and not os.path.isfile(os.path.join(d, "tools", "build.py")):
                 raise ApiError(400, "This episode has no build script yet. Press 'Produce the video' (Build tab) so Claude records "
                                     "the voice and writes the build script first.")
@@ -859,6 +862,9 @@ class Jobs:
                         run([py, tool, ep], ROOT)
                         update_status(ep, lambda st: None, event="voice:generated", note="dashboard, founder confirmed")
                     elif action == "publish":
+                        if body.get("trial") in ("off", "manual", "auto"):      # the owner's choice on the Publish tab
+                            update_status(ep, lambda st: st.setdefault("publish", {}).__setitem__("trial", body["trial"]),
+                                          event="publish:trial", note=body["trial"])
                         run([py, TOOL("ig_publish.py"), "--episode", ep, "--manual"], ROOT)
                         st1 = load_status(ep)
                         if not st1.get("posted_at"):
@@ -1611,7 +1617,7 @@ def set_style(ep, style):
 def save_schedule(body):
     """Dashboard Settings: daily runner (time, on/off, art style, open limit) and daily Instagram job (time, on/off)."""
     data = load_settings()
-    for key, allowed in (("runner", ("time", "enabled", "style", "max_open")), ("publish", ("time", "enabled"))):
+    for key, allowed in (("runner", ("time", "enabled", "style", "max_open")), ("publish", ("time", "enabled", "trial"))):
         new = body.get(key)
         if new is None:
             continue
@@ -1630,6 +1636,8 @@ def save_schedule(body):
                 raise ApiError(400, f"unknown style {v!r}")
             if k == "max_open":
                 v = max(1, min(5, int(v)))
+            if k == "trial" and v not in ("off", "manual", "auto"):
+                raise ApiError(400, "trial must be off, manual or auto")
             cur[k] = v
         cur["set_at"] = now_iso()
     write_json_atomic(os.path.join(ROOT, "settings.json"), data)

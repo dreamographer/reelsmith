@@ -663,7 +663,7 @@
       try {
         await POST("/api/settings", {
           runner: { time: $("#sched-time").value, enabled: $("#sched-on").checked, style: $("#sched-style").value },
-          publish: { time: $("#pub-time").value, enabled: $("#pub-on").checked },
+          publish: { time: $("#pub-time").value, enabled: $("#pub-on").checked, trial: $("#pub-trial").value },
         });
         state.schedOpen = false;
         toast("Schedule saved.", "ok"); renderTopics();
@@ -686,6 +686,7 @@
         "<label>Art style<select id=\"sched-style\">" + opts.map(([v, l]) => "<option value=\"" + esc(v) + "\"" + ((rs.style || "ask") === v ? " selected" : "") + ">" + esc(l) + "</option>").join("") + "</select></label>" +
         "<label class=\"sched-check\"><input type=\"checkbox\" id=\"pub-on\"" + (pub.enabled ? " checked" : "") + "> Post one approved reel a day</label>" +
         "<label>Post at<input type=\"time\" id=\"pub-time\" value=\"" + esc(pub.time || "20:30") + "\"></label>" +
+        "<label>Post as<select id=\"pub-trial\">" + [["off", "Normal reel"], ["manual", "Trial reel, I share it later"], ["auto", "Trial reel, shared if it does well"]].map(([v, l]) => "<option value=\"" + v + "\"" + ((pub.trial || "off") === v ? " selected" : "") + ">" + l + "</option>").join("") + "</select></label>" +
       "</div><div class=\"btn-row\"><button class=\"btn btn-small btn-gold\" type=\"button\" id=\"sched-save\">Save schedule</button>" +
       "<span class=\"muted small\">Times use this computer's clock, and the app must be running then.</span></div>";
   }
@@ -958,6 +959,7 @@
     let html = runningBanner();
     if (st.posted_at) {
       html += "<section class=\"panel gate\"><h2>Published ✓</h2><p>Posted " + esc(fmtDate(st.posted_at)) + (st.ig_url ? ": <a href=\"" + esc(st.ig_url) + "\" target=\"_blank\" rel=\"noopener\">" + esc(st.ig_url) + "</a>" : "") + "</p>" +
+        (st.trial ? "<p><span class=\"chip gold\">Trial reel</span> " + (st.trial === "auto" ? "Shown to people who do not follow you. Instagram shares it with everyone by itself if it does well; you can also do it yourself in the app." : "Shown only to people who do not follow you. To share it with everyone, open the reel in the Instagram app and choose <b>Share with everyone</b>.") + "</p>" : "") +
         "<p class=\"small muted\">Pin the sources comment in the Instagram app. Stats sync every 6 hours (Tracking tab).</p>" +
         "<div class=\"btn-row\"><span id=\"unmark-wrap\"><button class=\"btn btn-small btn-ghost\" type=\"button\" id=\"unmark-posted\">Unmark as posted</button></span></div></section>";
     } else {
@@ -965,6 +967,7 @@
         (approved ? "<p>Posts the approved video with the caption below, then adds the first comment. Nothing posts without this click.</p>" : "<p class=\"muted\">Approve the video on the <a href=\"" + epLink(d.id, "review") + "\">Review</a> tab first.</p>") +
         "<p class=\"small\"><b>AI label:</b> this reel uses AI-made art. The API cannot set Instagram's “AI info” label, so after it posts, open the reel in the app (… → Edit → AI label) and switch it on.</p>" +
         (!f.caption_txt ? "<p class=\"red-text small\">caption.txt is missing: ask Claude to write the caption first.</p>" : "") +
+        trialPickHtml(((st.publish || {}).trial) || d.trial_default || "off") +
         "<div class=\"btn-row\"><span id=\"pub-wrap\"><button class=\"btn btn-gold\" type=\"button\" id=\"publish-now\"" + (approved && f.caption_txt && !runningJob() ? "" : " disabled") + ">Publish now</button></span></div></section>" +
         "<section class=\"panel\"><h2>Posted it yourself?</h2><p class=\"small muted\">If you published this reel from the Instagram app, mark it here so it moves to Posted and its stats start syncing. Paste the reel link if you have it (otherwise the stats sync finds the reel by its caption).</p>" +
         "<div class=\"inline-input\"><input type=\"url\" id=\"manual-ig\" placeholder=\"https://www.instagram.com/reel/…\" autocomplete=\"off\"><span id=\"mark-wrap\"><button class=\"btn\" type=\"button\" id=\"mark-posted\">Mark as posted</button></span></div></section>";
@@ -993,7 +996,21 @@
       catch (e) { toast(e.message); }
     }, { yes: "Unmark" });
     const pb = $("#publish-now", el);
-    if (pb) pb.onclick = (ev) => confirmInline(ev.currentTarget, "Publish this reel to " + chName() + " now? It goes live immediately.", () => startJob("publish", d.id, { confirm: true }, pb), { yes: "Publish" });
+    if (pb) pb.onclick = (ev) => {
+      const tr = (el.querySelector("input[name=trial]:checked") || {}).value || "off";
+      const q = tr === "off" ? "Publish this reel to " + chName() + " now? It goes live to everyone immediately."
+        : "Publish to " + chName() + " as a trial reel now? Only people who do not follow you see it" + (tr === "auto" ? ", until Instagram shares it with everyone." : ", until you share it in the app.");
+      confirmInline(ev.currentTarget, q, () => startJob("publish", d.id, { confirm: true, trial: tr }, pb), { yes: tr === "off" ? "Publish" : "Publish as trial" });
+    };
+  }
+  // Normal or trial reel. Instagram lets this be chosen only before posting.
+  function trialPickHtml(cur) {
+    const opt = (v, t, s) => "<label class=\"pick\"><input type=\"radio\" name=\"trial\" value=\"" + v + "\"" + (cur === v ? " checked" : "") + "><span><b>" + t + "</b><small>" + s + "</small></span></label>";
+    return "<fieldset class=\"pick-set\"><legend>Post as</legend>" +
+      opt("off", "Normal reel", "Followers and everyone else see it straight away.") +
+      opt("manual", "Trial reel, I decide", "Only people who do not follow you see it. You share it with everyone later in the Instagram app.") +
+      opt("auto", "Trial reel, share if it does well", "Same, but Instagram shares it with everyone by itself when it performs well.") +
+      "<p class=\"small muted\">This cannot be changed after posting. Trial reels need the feature switched on for the account, and Instagram limits how many you can post.</p></fieldset>";
   }
   function bindTgSend(el, d) {
     $$("[data-tg-send]", el).forEach((b) => {

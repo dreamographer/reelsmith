@@ -132,6 +132,8 @@ hand over to the right tool for the style, so the same commands and buttons work
 - Never post anywhere yourself. Publishing happens through the dashboard's Publish button or its daily job, and only
   for a video the owner approved. `ig_publish --dry` is the only form you may run on your own.
 - Never set a review to approved, and never edit `posted_at`, `ig_url` or `metrics`.
+- Normal or trial reel is the owner's choice (Publish tab per episode, schedule form for the channel default). It
+  cannot be changed after posting, so never set or change `publish.trial` yourself.
 
 **Files**
 - Never hard-delete. To remove something, `tools/_paths.trash()` (the tools use it) moves it to the channel's `.trash/`.

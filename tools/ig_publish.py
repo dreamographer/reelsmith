@@ -13,6 +13,10 @@ first (earliest post_by), then settings.json publish.queue order if set, then ep
 Posts: final_video (the -ig.mp4) + caption.txt as the caption, then first-comment.txt as the first comment.
 The video is offered to Instagram through a temporary Cloudflare quick tunnel (needs the `cloudflared` program). Then it sets posted_at and ig_url,
 adds history "posted:api", and runs tools/cleanup.py like the dashboard does.
+Trial reels: status.json publish.trial of the episode, else settings.json publish.trial of the channel: "off" (a normal
+reel), "manual" (a trial reel shown to non-followers only; the owner shares it with everyone in the Instagram app) or
+"auto" (a trial reel that Instagram shares with everyone by itself if it does well). It can only be chosen before
+posting. If Instagram refuses the trial, nothing is posted: it never falls back to a normal reel.
 Token: IG_TOKEN and IG_USER_ID in the channel .env (needs instagram_content_publish and
 instagram_manage_comments). Never printed.
 """
@@ -67,6 +71,20 @@ def call(method, path, data=None, base=API, headers=None, body=None):
 
 def load(ep):
     return json.loads((ROOT / ep / "status.json").read_text())
+
+
+TRIAL = {"manual": "MANUAL", "auto": "SS_PERFORMANCE"}       # our word -> Instagram's graduation_strategy
+
+
+def trial_mode(st):
+    """"off", "manual" or "auto": the episode's own choice, else the channel's default."""
+    v = (st.get("publish") or {}).get("trial")
+    if v is None:
+        try:
+            v = json.loads((ROOT / "settings.json").read_text()).get("publish", {}).get("trial")
+        except (OSError, ValueError):
+            v = None
+    return v if v in TRIAL else "off"
 
 
 def save(ep, st):
@@ -230,9 +248,17 @@ def publish(ep):
                   "thumb_offset": "0"}
         if ai:
             params["is_ai_generated"] = "true"  # Instagram's "AI info" label, set automatically
+        trial = trial_mode(st)
+        if trial != "off":
+            params["trial_params"] = json.dumps({"graduation_strategy": TRIAL[trial]})
+            log(f"{ep}: posting as a TRIAL reel ({'you share it later in the app' if trial == 'manual' else 'shared automatically if it does well'})")
         try:
             c = call("POST", f"{IG_ID}/media", params)
         except RuntimeError as e:
+            if trial != "off" and "is_ai_generated" not in str(e):
+                # never fall back to a normal reel: that cannot be undone
+                raise RuntimeError(f"Instagram refused this as a trial reel ({e}). Nothing was posted. Check that trial reels are "
+                                   "enabled for the account and that its trial limit is not used up, or choose 'Normal reel'.") from None
             if ai and "is_ai_generated" in str(e):
                 log(f"{ep}: AI label not accepted by the API ({e}); posting without it, add it in the app")
                 params.pop("is_ai_generated")
@@ -262,9 +288,11 @@ def publish(ep):
     st["posted_at"], st["ig_url"] = now, permalink
     if ai:
         st["ai_label"] = "set via API"
-    st.setdefault("history", []).append({"at": now, "event": "posted:api", "note": permalink or mid})
+    if trial != "off":
+        st["trial"] = trial
+    st.setdefault("history", []).append({"at": now, "event": "posted:api" + (":trial" if trial != "off" else ""), "note": permalink or mid})
     save(ep, st)
-    log(f"{ep}: POSTED {permalink}" + (" (AI label set)" if ai else ""))
+    log(f"{ep}: POSTED {permalink}" + (" (AI label set)" if ai else "") + (f" (trial reel, {trial})" if trial != "off" else ""))
     if comment:
         try:
             call("POST", f"{mid}/comments", {"message": comment})
@@ -299,7 +327,8 @@ def main(args):
             return 0
         ep = q[0]
     if dry:
-        print(f"would post {ep}: {load(ep)['final_video']}" + (f" (note: {done} already posted today)" if done else ""))
+        tm = trial_mode(load(ep))
+        print(f"would post {ep}: {load(ep)['final_video']}" + ("" if tm == "off" else f" as a TRIAL reel ({tm})") + (f" (note: {done} already posted today)" if done else ""))
         return 0
     try:
         publish(ep)

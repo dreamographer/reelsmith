@@ -110,6 +110,17 @@ def create(name, handle="", language="", language_code="", niche="", about=""):
     return info
 
 
+def env_number(path, key):
+    """True when KEY is set and its value is digits only. The value is never returned."""
+    try:
+        for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith(key + "="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'").isdigit()
+    except OSError:
+        pass
+    return False
+
+
 def env_has(path, key):
     """True when KEY=<something> is in an env file. The value is never returned."""
     try:
@@ -177,7 +188,9 @@ def channel_checks(slug):
     has = lambda k: env_has(ch / ".env", k) or env_has(ENGINE / ".env", k)
     checks = [
         ("ig_token", "Instagram token", has("IG_TOKEN"), "needed to post and to pull view counts"),
-        ("ig_user_id", "Instagram account id", has("IG_USER_ID"), "found for you when you test the token"),
+        ("ig_user_id", "Instagram account id", env_number(ch / ".env", "IG_USER_ID") or (not env_has(ch / ".env", "IG_USER_ID") and env_number(ENGINE / ".env", "IG_USER_ID")),
+         "must be the account's number, not its name: press Test on the Instagram token and it is saved for you"
+         if has("IG_USER_ID") else "found for you when you test the token"),
         ("cloudflared", "cloudflared", bool(shutil.which("cloudflared")), "free, no account: needed to post from this computer"),
         ("telegram", "Telegram bot", has("TELEGRAM_BOT_TOKEN"), "approve storyboards and videos from the phone"),
     ]
@@ -250,7 +263,7 @@ def key_test(what, slug=None):
         out = json.loads((r.stdout or "").strip().splitlines()[-1])
     except (subprocess.TimeoutExpired, ValueError, IndexError, OSError):
         return {"ok": False, "detail": "The test did not finish. Try again in a moment."}
-    if what == "instagram" and out.get("ok") and str(out.get("id") or "").isdigit() and not env_has(CHANNELS / slug / ".env", "IG_USER_ID"):
+    if what == "instagram" and out.get("ok") and str(out.get("id") or "").isdigit() and not env_number(CHANNELS / slug / ".env", "IG_USER_ID"):
         env_set("IG_USER_ID", str(out["id"]), slug)
         out["detail"] += " The account id was saved for you."
     return {"ok": bool(out.get("ok")), "detail": out.get("detail", "")}

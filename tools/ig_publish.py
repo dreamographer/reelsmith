@@ -73,6 +73,29 @@ def load(ep):
     return json.loads((ROOT / ep / "status.json").read_text())
 
 
+def resolve_account():
+    """IG_USER_ID must be the account's number. If the file holds the handle instead (a common slip), look the number
+    up from the token (read-only) so posting still works, and say so."""
+    global IG_ID
+    if IG_ID.isdigit():
+        return True
+    want = IG_ID.lstrip("@").lower()
+    try:
+        accts = call("GET", "me/assigned_instagram_accounts?fields=id,username").get("data", [])
+    except RuntimeError as e:
+        log(f"IG_USER_ID is not a number and the account could not be looked up ({e}). Open the home page, "
+            "Instagram token, and press Test: it saves the right number.")
+        return False
+    hit = next((a for a in accts if (a.get("username") or "").lower() == want), accts[0] if accts else None)
+    if not hit:
+        log("IG_USER_ID is not a number and no Instagram account is assigned to this token. Home page, Instagram token: follow step 7.")
+        return False
+    log(f"IG_USER_ID holds a name, not the account number; using the number of @{hit.get('username')} for this run. "
+        "To fix it for good: home page, Instagram token, press Test.")
+    IG_ID = hit["id"]
+    return True
+
+
 TRIAL = {"manual": "MANUAL", "auto": "SS_PERFORMANCE"}       # our word -> Instagram's graduation_strategy
 
 
@@ -255,6 +278,9 @@ def publish(ep):
         try:
             c = call("POST", f"{IG_ID}/media", params)
         except RuntimeError as e:
+            if "does not exist" in str(e) or "subcode 33" in str(e):      # the account id or the token is wrong, whatever the reel type
+                raise RuntimeError(f"Instagram does not know this account id or the token may not use it ({e}). Nothing was posted. "
+                                   "Home page, Instagram token: press Test.") from None
             if trial != "off" and "is_ai_generated" not in str(e):
                 # never fall back to a normal reel: that cannot be undone
                 raise RuntimeError(f"Instagram refused this as a trial reel ({e}). Nothing was posted. Check that trial reels are "
@@ -309,6 +335,8 @@ def main(args):
     ep = args[args.index("--episode") + 1] if "--episode" in args else None
     if not os.environ.get("IG_TOKEN") or not IG_ID:
         log("IG_TOKEN or IG_USER_ID missing in the channel .env")
+        return 2
+    if not resolve_account():
         return 2
     done = posted_today()
     if done and not dry and not manual:

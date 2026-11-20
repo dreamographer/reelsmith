@@ -5,6 +5,7 @@
   python start.py --setup-only    only create .venv and install the libraries
   python start.py --no-browser    do not open the browser
   python start.py --port 8780     home page port (channel dashboards use the ports in their channel.json)
+  python start.py --lan           also reachable from a phone or another computer on the same Wi-Fi, with a pass code
   python start.py --stop          stop a running Reelsmith (home page and channel dashboards)
   python start.py --restart       stop it and start again (after an update)
 

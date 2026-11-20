@@ -35,6 +35,7 @@ if not _paths.HAS_CHANNEL or not os.path.isfile(os.path.join(str(_paths.CHANNEL)
 ROOT = str(_paths.CHANNEL)
 PY = sys.executable
 import chat  # noqa: E402
+import lan  # noqa: E402
 import telegram_bot  # noqa: E402
 
 
@@ -1085,6 +1086,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method):
         path = urlparse(self.path).path
+        if lan.guard(self, method, path):             # other devices: pass code first (tools/lan.py)
+            return
         try:
             if method == "GET" and path.startswith("/media/"):
                 return self.serve_file(path[len("/media/"):], ROOT, listing=True)
@@ -1856,8 +1859,8 @@ def main():
         threading.Thread(target=runner_loop, daemon=True).start()
         threading.Thread(target=TG.loop, daemon=True).start()
     if a.host not in ("127.0.0.1", "localhost", "::1"):
-        print(f"WARNING: listening on {a.host}; anyone on this network can open the dashboard "
-              f"(no auth) and drive Claude Code in {ROOT}.", file=sys.stderr)
+        print(f"Listening on {a.host}: other devices on this network can open the dashboard after entering the pass code "
+              f"(tools/lan.py). With it they can approve, post and drive Claude Code in {ROOT}.", file=sys.stderr)
     print(f"Reelsmith · {CHANNEL_NAME}: http://{'127.0.0.1' if a.host in ('0.0.0.0', '') else a.host}:{a.port}  (ROOT {ROOT})")
     try:
         srv.serve_forever()

@@ -20,6 +20,10 @@ Needs Python 3.10 or newer.
 | Windows | double-click `start.bat` |
 | Linux | `./start.sh` |
 
+**From a phone on the same Wi-Fi.** Start with `python start.py --lan`. The home page on the computer then shows,
+under "Open on your phone", the address to open and a pass code. Without `--lan` Reelsmith answers on this computer
+only. Keys can be saved and Reelsmith stopped on the computer itself only (`tools/lan.py`).
+
 The first run creates `.venv/`, installs the libraries and copies `.env.example` to `.env`. The home page opens at
 http://127.0.0.1:8780 with your channels as boxes; each box opens that channel's own dashboard. Stop with Ctrl-C.
 

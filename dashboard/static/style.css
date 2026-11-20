@@ -682,3 +682,7 @@ button.round-btn:disabled { opacity: .3; cursor: default; }
 /* a style card showing the episode's own topic */
 .style-own { position: relative; }
 .style-own .chip { position: absolute; left: 8px; top: 8px; background: var(--inv); color: var(--inv-text); }
+
+/* numbered steps inside a panel (home page: open on your phone) */
+ol.steps { margin: 0; padding-left: 1.3em; }
+ol.steps li { margin: 6px 0; }

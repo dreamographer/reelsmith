@@ -40,6 +40,9 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
       <p class="section-note">What is installed and connected on this machine. Click a line for the steps to set it up. Keys are saved on this computer only and are never shown again.</p>
       <div class="check-list" id="checks"><div class="check-row"><span></span><span class="hint">Checking…</span></div></div>
       <div id="keys"></div>
+
+      <h2 class="section-title">Open on your phone</h2>
+      <div id="lan"></div>
     </main>
   </div>
 </div>
@@ -55,6 +58,8 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
     if (!r.ok) throw new Error(d.error || "Request failed");
     return d;
   }
+  /* a channel's dashboard at the address this page was opened with (this computer, or its Wi-Fi address from a phone) */
+  const here = (c) => location.protocol + "//" + location.hostname + ":" + c.port;
   let formOpen = false;
   let LANGS = ["English"];
   api("/api/languages").then((l) => { LANGS = l; }).catch(() => {});
@@ -70,7 +75,7 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
         (c.needs ? "<span class=\"chip gold\">" + c.needs + " waiting for you</span>" : "") +
       "</div>";
     if (!c.running) return "<div class=\"ch-card\">" + inner + "<div class=\"btn-row\" style=\"margin-top:auto\"><button class=\"btn btn-gold btn-small\" data-start=\"" + esc(c.slug) + "\">Start dashboard</button></div></div>";
-    return "<a class=\"ch-card\" href=\"" + esc(c.url) + "\"><span class=\"ch-open\">" + OPEN + "</span>" + inner +
+    return "<a class=\"ch-card\" href=\"" + esc(here(c)) + "\"><span class=\"ch-open\">" + OPEN + "</span>" + inner +
       "<div class=\"ch-stats\"><div><b>" + c.episodes + "</b><span>episodes</span></div><div><b>" + c.posted + "</b><span>posted</span></div></div></a>";
   }
   function tile(cap, n, note, hi) {
@@ -131,7 +136,7 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
         const c = await api("/api/channels", body);
         formOpen = false; $("#form-slot").innerHTML = "";
         await load();
-        if (c.running) location.href = c.url + "/#/setup";      // straight into the setup conversation with Claude
+        if (c.running) location.href = here(c) + "/#/setup";      // straight into the setup conversation with Claude
       } catch (e) { $("#form-err").textContent = e.message; btn.disabled = false; btn.textContent = "Create channel"; }
     };
   }
@@ -219,7 +224,30 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
     } catch (e) { /* an older hub without this route: leave the section out */ }
   }
 
+  async function lanBox() {
+    let d;
+    try { d = await api("/api/lan"); } catch (e) { return; }
+    const el = $("#lan");
+    if (!d.on) {
+      el.innerHTML = "<p class=\"section-note\">Off. Reelsmith can only be opened on this computer.</p>" +
+        "<div class=\"panel small\"><ol class=\"steps\"><li>In the terminal, in the Reelsmith folder, run <code>python start.py --restart --lan</code></li>" +
+        "<li>If the computer asks whether Python may accept incoming connections, choose Allow.</li>" +
+        "<li>Come back to this page: the address and the pass code for your phone appear here.</li></ol>" +
+        "<p class=\"muted\" style=\"margin:10px 0 0\">Only for a Wi-Fi you trust (home, not a café). Start without <code>--lan</code> to switch it off again.</p></div>";
+      return;
+    }
+    if (!d.local) { el.innerHTML = "<p class=\"section-note\">You are on another device. Saving keys and stopping Reelsmith can only be done on the computer itself.</p>"; return; }
+    el.innerHTML = "<p class=\"section-note\">On. Any device on the same Wi-Fi can open Reelsmith after entering the pass code.</p>" +
+      "<div class=\"panel small\"><ol class=\"steps\"><li>Connect the phone to the same Wi-Fi as this computer.</li>" +
+      "<li>Open this address in the phone's browser: " + d.urls.map((u) => "<b><code>" + esc(u) + "</code></b>").join(" (if that does not open, try ") + (d.urls.length > 1 ? ")" : "") + "</li>" +
+      "<li>Enter the pass code: <b><code style=\"font-size:1.1em;letter-spacing:.08em\">" + esc(d.code) + "</code></b>. The phone remembers it for 30 days.</li></ol>" +
+      "<p class=\"muted\" style=\"margin:10px 0 0\">Does not open? This computer must be awake, and its firewall must allow Python (System Settings, Network, Firewall, Options). " +
+      "Anyone with the pass code can approve, post and talk to Claude here, so share it with nobody. For a new code, delete the file <code>.cache/lan-code</code> and restart. " +
+      "To switch this off, restart without <code>--lan</code>.</p></div>";
+  }
+
   $("#add-top").onclick = openForm;
+  lanBox();
   keys();
   load(); doctor();
   setInterval(() => { if (!formOpen && document.visibilityState === "visible") load(); }, 15000);

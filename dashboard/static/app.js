@@ -1938,6 +1938,9 @@
     state.chatScope = null;
     window.addEventListener("hashchange", route);
     GET("/api/channel").then((c) => {
+      if (c.hub && !/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {      // opened from another device: the home page is on the same address
+        try { const u = new URL(c.hub); u.hostname = location.hostname; c.hub = u.origin; } catch (e) {}
+      }
       state.channel = c;
       document.title = c.name + " · Reelsmith";
       const b = $("#brand-name"); if (b) b.textContent = c.name;

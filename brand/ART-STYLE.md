@@ -163,8 +163,14 @@ When the runner picks a topic and waits for the art style, Claude draws one pict
 in every puppet look (`storyboard/preview/<style>.jpg`). The style picker shows these in place of the stock samples,
 marked "this topic". It costs no credits: one short drawing by Claude, eight free renders. Switch it off with
 `"style_previews": false` under `runner` in `settings.json`. The image-model styles keep their stock samples (a
-preview would cost credits), and so do the `film-<slug>` styles (each needs its own page). If a puppet style is
-chosen, the storyboard reuses the preview's figures.
+preview would cost credits). If a puppet style is chosen, the storyboard reuses the preview's figures.
+
+The `film-<slug>` styles get a topic picture from the same drawing, with no extra drawing by Claude: the command
+exports the shapes of `preview.py` and `brand/examples/film-preview/looks.js` re-makes them once per film style
+(`storyboard/preview/film-<slug>.jpg`, marked "this topic, sketch"). Each renderer there is a short sketch of the
+look, written for Reelsmith from the style guide's materials and colour sections. It shows the owner what the style
+does to their story; it is not the full style. A film-style episode is still written as its own page from the whole
+guide. A new slug in `PICKS` (`tools/lemo.py`) needs a renderer in `looks.js`, in the same order.
 
 ## `film-<slug>`: styles from the Lemo-Opuscar library
 

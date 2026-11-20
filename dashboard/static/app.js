@@ -869,7 +869,7 @@
     const hasPv = Object.keys(pv).length > 0;
     const canPv = list.some((x) => x.frames === "code" && x.look);
     const pvLine = !canPv ? "" : hasPv
-      ? "<p class=\"small muted\">Pictures marked <b>this topic</b> are drawn from this episode's own story. The others are stock samples.</p>"
+      ? "<p class=\"small muted\">Pictures marked <b>this topic</b> are drawn from this episode's own story. On the film styles the picture is a quick <b>sketch</b> of the look; the episode itself is drawn in more detail. The others are stock samples.</p>"
       : d.chat_running ? "<p class=\"small\"><span class=\"spinner\" style=\"display:inline-block;vertical-align:middle\"></span> Claude is drawing this topic in each code style. The pictures appear here in a few minutes.</p>"
       : "<p class=\"small\"><button class=\"btn btn-small\" type=\"button\" id=\"style-preview\">Show the code styles on this topic</button> <span class=\"muted\">Claude draws one picture of this story and it is shown in every code style. No credits.</span></p>";
     return "<section class=\"panel" + (waiting ? " gate" : "") + "\"><h2>" + (waiting ? "Choose the art style" : "Art style") + "</h2>" +
@@ -877,7 +877,7 @@
         : "Applies when the storyboard is made. " + (cur ? "Chosen: <b>" + esc(label(cur)) + "</b>." : "Nothing chosen yet (default: " + esc(label(state.styles.default)) + ").")) + "</p>" +
       pvLine + "<div class=\"style-grid\">" + list.map((it) =>
         "<div class=\"style-card" + (cur === it.id ? " on" : "") + "\">" +
-          (pv[it.id] ? "<div class=\"style-own\"><img loading=\"lazy\" alt=\"This topic in " + esc(it.label) + "\" src=\"" + esc(pv[it.id]) + "\"><span class=\"chip\">this topic</span></div>" :
+          (pv[it.id] ? "<div class=\"style-own\"><img loading=\"lazy\" alt=\"This topic in " + esc(it.label) + "\" src=\"" + esc(pv[it.id]) + "\"><span class=\"chip\">" + (it.frames === "film" ? "this topic, sketch" : "this topic") + "</span></div>" :
            it.sample_video ? "<video muted loop playsinline preload=\"none\" poster=\"" + esc(it.sample || "") + "\" src=\"" + esc(it.sample_video) + "\" data-style-video></video>"
             : it.sample ? "<img loading=\"lazy\" alt=\"\" src=\"" + esc(it.sample) + "\">" : "<div class=\"style-noimg\"></div>") +
           "<h3>" + esc(it.label) + "</h3><p class=\"small\">" + esc(it.about) + "</p>" +

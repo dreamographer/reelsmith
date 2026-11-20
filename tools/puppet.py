@@ -207,6 +207,11 @@ class Art:
         self.im = Image.new("RGBA", (W * SS, H * SS), (0, 0, 0, 0))
         self.d = ImageDraw.Draw(self.im)
         self.ox, self.oy = ox, oy
+        self.ops = []                                         # the same drawing as plain shapes (tools/style_preview.py)
+
+    def _op(self, kind, pts, col, a, **kw):
+        self.ops.append({"k": kind, "pts": [[round(x + self.ox, 1), round(y + self.oy, 1)] for x, y in pts],
+                         "c": list(rgb(col, a)), **kw})
 
     def _p(self, pts):
         return [((x + self.ox) * SS, (y + self.oy) * SS) for x, y in pts]
@@ -214,20 +219,28 @@ class Art:
     def poly(self, pts, col, a=255):
         """Straight-edged flat shape."""
         self.d.polygon(self._p(pts), fill=rgb(col, a))
+        self._op("p", pts, col, a)
 
     def blob(self, pts, col, a=255):
         """Smooth organic shape through the points."""
         self.d.polygon(self._p(spline(pts)), fill=rgb(col, a))
+        self._op("p", spline(pts, 6), col, a)
 
     def oval(self, cx, cy, rx, ry, col, a=255):
         (x0, y0), (x1, y1) = self._p([(cx - rx, cy - ry), (cx + rx, cy + ry)])
         self.d.ellipse((x0, y0, x1, y1), fill=rgb(col, a))
+        if not getattr(self, "_quiet", False):
+            self.ops.append({"k": "o", "cx": round(cx + self.ox, 1), "cy": round(cy + self.oy, 1), "rx": round(rx, 1),
+                             "ry": round(ry, 1), "c": list(rgb(col, a))})
 
     def line(self, pts, col, w, a=255):
         """Round-capped stroke; use sparingly (the style is lineless), for strings, cracks, lids, brows."""
         self.d.line(self._p(pts), fill=rgb(col, a), width=int(w * SS), joint="curve")
+        self._quiet = True                                    # the round caps belong to the stroke, not shapes of their own
         for x, y in (pts[0], pts[-1]):
             self.oval(x, y, w / 2, w / 2, col, a)
+        self._quiet = False
+        self._op("l", pts, col, a, w=w)
 
 
 class Layer:
@@ -238,6 +251,8 @@ class Layer:
         box = art.im.getbbox() or (0, 0, SS, SS)
         box = (box[0] // SS * SS, box[1] // SS * SS, min(-(-box[2] // SS) * SS, W * SS), min(-(-box[3] // SS) * SS, H * SS))
         im = art.im.crop(box)
+        self.ops, self.light = art.ops, light
+        self.cover = float((np.asarray(art.im.getchannel("A").resize((W // 4, H // 4))) > 40).mean())   # share of the frame
         im = im.resize((max(1, im.width // SS), max(1, im.height // SS)), Image.LANCZOS)
         fx = FX.get(LOOK, {})
         pad = fx.get("pad", 0)

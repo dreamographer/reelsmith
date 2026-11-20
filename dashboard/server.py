@@ -420,7 +420,8 @@ def style_brief(style):
                 "draw each character, with pose arguments, split into body / head / arm layers) and write one "
                 "storyboard/code/sNN.py per scene with tools/puppet.py (pattern: brand/examples/code-scene-s03.py). Then run "
                 "python reel.py storyboard <this episode> (it renders the stills), LOOK at every still, and fix the "
-                "drawing until each scene reads clearly before you stop.")
+                "drawing until each scene reads clearly before you stop. If storyboard/code/preview.py exists (the style "
+                "preview drawn for this topic), reuse its figures: move them into cast.py rather than drawing the cast again.")
     elif how["frames"] == "film":
         lib = "vendor/lemo-opuscar"
         txt += (f" This is a FILM style from the Lemo-Opuscar library: NO image model, skip storyboard/characters.txt and Moda. "
@@ -570,6 +571,7 @@ def episode_detail(ep_id):
             "vo_chars": sum(len((files.get(k) or "").strip()) for k in ("vo_txt", "cta_txt")),
             "purana": x["purana"], "frames_done": x["frames_done"], "clips_done": x["clips_done"],
             "storyboard": storyboard_detail(ep_id) if x["purana"] else None,
+            "style_previews": style_previews(ep_id), "chat_running": CHAT.is_running(ep_id),
             "costs": {"frame_moda": 10, "clip_moda": 99, "voice_eleven": sum(len((files.get(k) or "")) for k in ("vo_txt", "cta_txt"))},
             "ig_url": x["status"].get("ig_url"),
             "audio": episode_audio(ep_id)}
@@ -1222,6 +1224,8 @@ class Handler(BaseHTTPRequestHandler):
             return set_style(ep, str(body.get("style") or ""))
         if what == "review":
             return review_episode(ep, body.get("gate"), body.get("state"), str(body.get("note") or ""))
+        if what == "style-preview":                       # draw this topic in each code style
+            return start_preview(ep)
         if what == "music":                               # the owner picks this episode's background music
             name = str(body.get("name") or "")
             if not re.fullmatch(r"[a-z0-9-]+", name) or name not in [b["name"] for b in music_beds()]:
@@ -1626,6 +1630,11 @@ def runner_pick(force=False):
             st["await_style"] = now_iso()
         update_status(ep, f, event="runner:await_style", note=q[0].get("title", ""))
         runner_log(f"{ep}: picked '{q[0].get('title')}', waiting for the art style")
+        if rc.get("style_previews", True):               # show the code styles on this very topic while the owner decides
+            try:
+                start_preview(ep)
+            except ApiError as e:
+                runner_log(f"{ep}: style previews not started: {e}")
         return ep
     set_style(ep, style)
     return ep
@@ -1633,6 +1642,40 @@ def runner_pick(force=False):
 
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 STYLE_LOCK = threading.Lock()
+
+
+PREVIEW_PROMPT = (
+    "Style previews for this new topic, so the owner can see their own story in each drawn-in-code art style before choosing. "
+    "Do ONLY this, nothing else: no research, no script, no scenes.json, no style.txt. Read topic.json in the episode folder and "
+    "this channel's CHANNEL.md (respect rules for pictures). Pick the one moment that shows what this story is about. Draw it as "
+    "ONE scene module for tools/puppet.py at storyboard/code/preview.py (pattern: brand/examples/code-scene-s03.py; rules: the "
+    "'drawn in code' section of brand/ART-STYLE.md). Make it read in every look: clear silhouettes with limbs away from the "
+    "body, the main figure large (at least a third of the frame height), each figure's body, head and arms on their own layers "
+    "at different depths, light-coloured details, a simple backdrop. Then run `python reel.py style_preview <this episode id>` "
+    "(it renders the drawing in every code style into storyboard/preview/). LOOK at storyboard/preview/code.jpg and "
+    "storyboard/preview/shadow.jpg, fix the drawing once if the moment does not read, run the command again, and stop. "
+    "Reply with one line saying what moment you drew.")
+
+
+def style_previews(ep):
+    """{style id: url} of the previews drawn from this episode's own topic (tools/style_preview.py)."""
+    out = {}
+    for p in glob.glob(os.path.join(ROOT, ep, "storyboard", "preview", "*.jpg")):
+        sid = os.path.splitext(os.path.basename(p))[0]
+        if sid in STYLE_MODES:
+            out[sid] = media_url(p) + f"?v={int(os.stat(p).st_mtime)}"
+    return out
+
+
+def start_preview(ep):
+    """Ask Claude for one drawing of the topic and render it in every code style. Costs no credits."""
+    if any(os.path.isfile(os.path.join(ROOT, ep, "storyboard", s.get("image") or "-")) for s in story_scenes(ep)):
+        raise ApiError(409, "The storyboard already exists; previews are for choosing a style before it is made.")
+    ctx = chat_ctx(f"style previews · episode folder: {CH_REL}/{ep}/ · stage: topic")
+    if not CHAT.send(ep, PREVIEW_PROMPT, ctx, display="Draw this topic in each code style, so I can choose."):
+        raise ApiError(409, "Claude is already working on this episode. Try again when it has finished.")
+    update_status(ep, lambda st: None, event="style_preview:start")
+    return {"ok": True}
 
 
 def start_storyboard(ep, style):
@@ -1652,6 +1695,8 @@ def set_style(ep, style):
         raise ApiError(400, f"unknown style {style!r}")
     if (STYLE_MODES[style]["frames"] == "moda" or STYLE_MODES[style]["clips"] == "ai") and not moda_ready(wait=True):
         raise ApiError(409, "This style needs Moda (image frames or AI clips). Install the Moda CLI and log in, or pick a code-only style.")
+    if derive(ep)["status"].get("await_style") and CHAT.is_running(ep):
+        raise ApiError(409, "Claude is still drawing the style previews for this topic. It takes a few minutes; choose again when they appear.")
     with STYLE_LOCK:
         x = derive(ep)
         old = x["style"] or STYLE_DEFAULT

@@ -156,6 +156,16 @@ Each would be a new entry in `tools/art_style.py` plus a renderer or a look. Lis
 - If the model keeps adding outlines or gradients, tighten `FLAT_LOOK` in `tools/art_style.py`, or generate one approved frame of our own and pass it as a second style reference.
 - Later: layered frames (background plate and characters generated separately) for real parallax and code animation.
 
+## Style previews from the topic
+
+When the runner picks a topic and waits for the art style, Claude draws one picture of that topic's key moment
+(`storyboard/code/preview.py`, a normal `tools/puppet.py` scene) and `python reel.py style_preview <episode>` shows it
+in every puppet look (`storyboard/preview/<style>.jpg`). The style picker shows these in place of the stock samples,
+marked "this topic". It costs no credits: one short drawing by Claude, eight free renders. Switch it off with
+`"style_previews": false` under `runner` in `settings.json`. The image-model styles keep their stock samples (a
+preview would cost credits), and so do the `film-<slug>` styles (each needs its own page). If a puppet style is
+chosen, the storyboard reuses the preview's figures.
+
 ## `film-<slug>`: styles from the Lemo-Opuscar library
 
 Fourteen more all-code styles come from the Lemo-Opuscar library (github.com/lemomo-ai/lemo-opuscar, by Lemomo /

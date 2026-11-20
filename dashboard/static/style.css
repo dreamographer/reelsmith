@@ -678,3 +678,7 @@ button.round-btn:disabled { opacity: .3; cursor: default; }
 .bed-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
 .bed b { text-transform: capitalize; font-weight: 600; }
 .bed audio { width: 100%; height: 36px; }
+
+/* a style card showing the episode's own topic */
+.style-own { position: relative; }
+.style-own .chip { position: absolute; left: 8px; top: 8px; background: var(--inv); color: var(--inv-text); }

@@ -43,7 +43,7 @@
   const PILLAR_LABEL = { itihasa: "Itihasa (Mahabharata · Ramayana)", purana: "Purana", gita: "Bhagavad Gita", aithihyam: "Aithihyam (Kerala legends)", temple: "Temple legend", festival: "Festival story", fact: "Do you know", animal: "Animals & birds", culture: "Culture", history: "History", paradox: "Paradoxes & puzzles", mystery: "Unsolved mysteries", people: "People", today: "Today / trending" };
   const FORMAT_LABEL = { short: "Short · 20–35 s", story: "Story · up to 60 s", purana: "Purana story · up to ~100 s" };
   const PICK_PROMPT = "Research this purana story and write the storyteller script per brand/STORYTELLING-ML.md (read it first; rule zero: write directly in native Malayalam, never translate from English; match the approved reference brand/examples/e013-malikappuram-vo.txt), one vo.txt line per scene, plus storyboard/scenes.json (n, vo, en, motion, prompt, sfx) and storyboard/characters.txt, following the purana format in CLAUDE.md. Then run tools/storyboard.py to make the frames and stop for my storyboard approval.";
-  const SCORE_PROMPT = "Score topics/candidates.json into topics/shortlist.json per CLAUDE.md";
+  const SCORE_PROMPT = "Find topics for this channel, the way docs/TOPICS.md says. Read CHANNEL.md first (what a good topic is here, where topics come from, what never to cover). topics/candidates.json was just refreshed from this channel's own source list (topics/sources.json); it can be empty, and its \"note\" and \"errors\" say why. If there is no sources.json, or it does not fit what this channel is about, write one that does (docs/TOPICS.md, \"Source list\") and run `python reel.py scout` once. Use only candidates that fit this channel, add your own research from the sources CHANNEL.md names, and write the scored topics into topics/shortlist.json, keeping every item that is already there. Reply with the top three, one line each.";
 
   // ---------- state ----------
   const state = {
@@ -568,10 +568,10 @@
     if (!el) return;
     const btn = $("#find-topics");
     if (j.state === "running") {
-      el.innerHTML = "<div class=\"panel\" style=\"margin-bottom:16px\"><span class=\"spinner\" style=\"display:inline-block;vertical-align:middle\"></span> Fetching fresh topic candidates… then Claude will score them (watch the chat).</div>";
+      el.innerHTML = "<div class=\"panel\" style=\"margin-bottom:16px\"><span class=\"spinner\" style=\"display:inline-block;vertical-align:middle\"></span> Reading this channel's topic sources… then Claude researches and scores the topics (watch the chat).</div>";
       if (btn) btn.disabled = true;
     } else if (j.state === "done") {
-      el.innerHTML = "<div class=\"panel\" style=\"margin-bottom:16px\">Candidates fetched. Claude is scoring them now; the shortlist will show on the <a href=\"#/topics\">Topics</a> page.</div>";
+      el.innerHTML = "<div class=\"panel\" style=\"margin-bottom:16px\">Sources read. Claude is researching and scoring topics for this channel now; the shortlist will show on the <a href=\"#/topics\">Topics</a> page.</div>";
       if (btn) btn.disabled = false;
     } else {
       el.innerHTML = "<div class=\"panel\" style=\"margin-bottom:16px;border-color:var(--red)\">Fetching topics failed. <a href=\"#/jobs\">See the log</a>.</div>";

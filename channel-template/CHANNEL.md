@@ -19,8 +19,9 @@ rules in CLAUDE.md (confirmations, never delete, never read keys), which nothing
 ## Stories
 
 - **What counts as a good topic here:** ASK
-- **Where topics come from:** ASK (named books or texts, kinds of sources, the built-in `scout` tool if the niche is
-  purana and temple legends, or Claude's own research written into `topics/shortlist.json`)
+- **Where topics come from:** ASK (named books or texts, kinds of sources, sites and forums this audience reads, or
+  Claude's own research written into `topics/shortlist.json`). Then write `topics/sources.json` for this niche
+  (`docs/TOPICS.md`, "Source list"), so the **Find topics** button fetches from this channel's own sources.
 - **Never cover:** ASK (subjects, angles, controversies to stay out of)
 - **Length:** up to about 100 seconds unless the owner says otherwise.
 - **How a story is told:** ASK. If the language is Malayalam, `brand/STORYTELLING-ML.md` and the reference script

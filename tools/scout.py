@@ -1,31 +1,29 @@
-"""Topic scout for one niche: purana, itihasa and Kerala temple-legend stories (the first channel). Stdlib only.
-Other niches: Claude researches topics and writes topics/shortlist.json (docs/TOPICS.md).
+"""Topic fetcher: gathers fresh topic candidates from THIS channel's own sources. Stdlib only.
 
-usage: python tools/scout.py
+usage: python reel.py scout
+reads  topics/sources.json   the channel's source list (below). Every channel has its own: a purana channel reads
+                             epics and temple lists, a money channel reads finance news and money forums.
 writes topics/candidates.json:
-  {"generated_at": iso, "errors": [{"source", "error"}], "counts": {source: n},
+  {"generated_at": iso, "note": str or null, "errors": [{"source", "error"}], "counts": {source: n},
    "items": [{"title", "source", "pillar_hint", "url" (or null), "extra" (or null), "traffic" (always null, kept for old readers)}]}
 
-The channel is NOT a news channel (founder, 5 Nov 2026). KERALA-FIRST (founder, 16 Nov 2026: Kerala reels got 5x the reach):
-pillars place · today · culture · history · people · mystery (India/Kerala only) · fact (Kerala hook only); paradox and animal paused.
-Sources (any one may fail; failures go in "errors", the rest are still written):
-  wiki_kerala       Kerala places / culture / history from Wikipedia categories, 40 rotated daily     → place/culture/history
-  ml_mostread       Malayalam Wikipedia most-read yesterday                                           → pillar today
-  news_ml_film      Malayalam cinema / OTT news, last 7 days (film → real Kerala story bridge)        → pillar today
-  wiki_dyk          English Wikipedia "Did you know…" hooks (Wikipedia:Recent additions, newest first)
-  wiki_onthisday    Wikipedia "On this day" selected events for today and the next 6 days (posting ahead)
-  reddit_til        r/todayilearned, top of the week
-  trends_kerala     Google Trends daily searches, Kerala (geo IN-KL), with the news story behind each   → pillar today
-  trends_india      Google Trends daily searches, India                                               → pillar today
-  reddit_kerala     r/Kerala, top of the week (what Malayalis are talking about)                      → pillar today
-  news_kerala       Google News, Kerala, last 7 days, top 15                                          → pillar today
-  reddit_history    r/history, top of the month
-  wiki_paradoxes    Wikipedia "List of paradoxes" + "List of thought experiments", 25 entries rotated daily
-  wiki_mysteries    Indian / Kerala-angle unsolved mysteries from a fixed list, 6 rotated daily (global categories paused)
-  wiki_mostread     English Wikipedia most-read yesterday, top 20 (only as "what people are curious about")
-  news_hooks        Google News world headlines, top 10 (hook only: use a story only if it leads into a pillar)
+topics/sources.json: {"sources": [ {...}, ... ]}, one object per source. "name" (shown in counts and errors), "pillar"
+(the channel's own category for what this source gives) and "n" (how many to keep) are optional on every type.
+  {"type": "google_news", "query": "no-cost EMI India", "days": 14}            Google News search; also "hl" (en-IN), "gl" (IN)
+  {"type": "reddit", "sub": "personalfinanceindia", "period": "week"}          top posts of a subreddit (day/week/month/year)
+  {"type": "rss", "url": "https://example.org/feed.xml"}                       any RSS or Atom feed
+  {"type": "google_trends", "geo": "IN"}                                       today's searches in a country or region (IN-KL)
+  {"type": "wikipedia_category", "category": "Personal finance", "lang": "en"} article titles in a category, a new slice each day
+  {"type": "wikipedia_mostread", "lang": "ml"}                                 most-read articles yesterday
+  {"type": "calendar", "days": 21}                                             dated events from topics/calendar.json
+  {"type": "builtin", "name": "wiki_purana"}                                   a fetcher written for one niche, see BUILTIN
 
-Scoring into topics/shortlist.json is done by Claude per CLAUDE.md ("Topic scoring").
+No sources.json: nothing is fetched, candidates.json is written empty with a note, and Claude researches the topics
+itself from CHANNEL.md (docs/TOPICS.md). One source failing never stops the others; failures go in "errors".
+Candidates are only raw material: Claude checks, scores and writes topics/shortlist.json per docs/TOPICS.md.
+
+The builtin fetchers below were written for the first channel (purana, itihasa and Kerala temple legends, and before
+that Kerala general knowledge); they run only for a channel that lists them.
 """
 import datetime as dt
 import html
@@ -378,24 +376,118 @@ def festival_calendar(days=21):
     return out
 
 
-SOURCES = [("wiki_purana", wiki_purana), ("aithihyamala", aithihyamala), ("festival_calendar", festival_calendar),
-           ("temple_legends", lambda: [dict(i, source="temple_legends", pillar_hint="temple") for i in wiki_kerala(25)
-                                       if i["pillar_hint"] == "place"]),
-           ("ml_mostread", ml_mostread), ("news_ml_film", news_ml_film)]
-# 17 Nov 2026: the earlier general-knowledge sources (trends, news, mysteries, DYK, on-this-day, reddit, paradoxes)
-# are paused; ml_mostread and news_ml_film stay as "what Malayalis are into this week" hooks.
+# ---------- source types any channel can use (topics/sources.json) ----------
+def google_news(query, n=15, days=7, hl="en-IN", gl="IN", source="google_news", pillar="today"):
+    q = urllib.parse.urlencode({"q": f"{query} when:{int(days)}d", "hl": hl, "gl": gl, "ceid": f"{gl}:{hl.split('-')[0]}"})
+    root = ET.fromstring(get("https://news.google.com/rss/search?" + q))
+    return [item(strip(i.findtext("title")), source, pillar, i.findtext("link"), (i.findtext("pubDate") or "")[:16])
+            for i in root.iter("item")][:n]
+
+
+def rss(url, n=15, source="rss", pillar=None):
+    """Any RSS 2.0 or Atom feed."""
+    root = ET.fromstring(get(url))
+    atom = "{http://www.w3.org/2005/Atom}"
+    out = []
+    for i in root.iter("item"):
+        out.append(item(strip(i.findtext("title")), source, pillar, (i.findtext("link") or "").strip() or None, strip(i.findtext("description"))))
+    for e in root.iter(atom + "entry"):
+        link = e.find(atom + "link")
+        out.append(item(strip(e.findtext(atom + "title")), source, pillar, link.get("href") if link is not None else None,
+                        strip(e.findtext(atom + "summary"))))
+    return [o for o in out if o["title"]][:n]
+
+
+def wikipedia_category(category, lang="en", n=30, source="wikipedia_category", pillar=None):
+    """Article titles in one Wikipedia category, a different slice each day."""
+    host = f"{lang}.wikipedia.org"
+    mem = wiki_api(host, action="query", list="categorymembers", cmtitle="Category:" + category, cmnamespace=0, cmlimit=500)["query"]["categorymembers"]
+    t = [m["title"] for m in mem]
+    k = (dt.datetime.now(IST).timetuple().tm_yday * n) % len(t) if t else 0
+    return [item(x, source, pillar, f"https://{host}/wiki/" + urllib.parse.quote(x.replace(" ", "_")), "Category: " + category)
+            for x in (t[k:] + t[:k])[:n]]
+
+
+def wikipedia_mostread(lang="en", n=20, source="wikipedia_mostread", pillar="today"):
+    day = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)
+    d = json.loads(get(f"https://wikimedia.org/api/rest_v1/metrics/pageviews/top/{lang}.wikipedia/all-access/{day:%Y/%m/%d}"))
+    out = []
+    for a in d["items"][0]["articles"]:
+        if SKIP.match(a["article"]):
+            continue
+        out.append(item(a["article"].replace("_", " "), source, pillar, f"https://{lang}.wikipedia.org/wiki/" + urllib.parse.quote(a["article"]),
+                        f"{a['views']} views yesterday"))
+        if len(out) >= n:
+            break
+    return out
+
+
+def calendar(days=21, source="calendar", pillar="calendar"):
+    """Dated events from topics/calendar.json that start within `days`. An empty calendar is not an error."""
+    return [dict(i, source=source, pillar_hint=pillar) for i in festival_calendar(days)]
+
+
+BUILTIN = {"wiki_purana": wiki_purana, "aithihyamala": aithihyamala, "festival_calendar": festival_calendar,
+           "temple_legends": lambda: [dict(i, source="temple_legends", pillar_hint="temple") for i in wiki_kerala(25)
+                                      if i["pillar_hint"] == "place"],
+           "ml_mostread": ml_mostread, "news_ml_film": news_ml_film, "wiki_kerala": wiki_kerala, "wiki_dyk": wiki_dyk,
+           "wiki_onthisday": wiki_onthisday, "wiki_paradoxes": wiki_paradoxes, "wiki_mysteries": wiki_mysteries,
+           "wiki_mostread": wiki_mostread, "news_hooks": news_hooks, "news_kerala": news_kerala}
+EMPTY_OK = {"calendar", "festival_calendar"}        # nothing dated soon is normal
+
+
+def plan():
+    """[(name, function)] from topics/sources.json, or None when the channel has no source list."""
+    f = ROOT / "topics" / "sources.json"
+    if not f.exists():
+        return None
+    out = []
+    for k, src in enumerate(json.loads(f.read_text(encoding="utf-8")).get("sources", [])):
+        t = src.get("type")
+        name = src.get("name") or f"{t}_{k + 1}"
+        kw = {a: src[a] for a in ("n", "pillar") if src.get(a) is not None}
+        if t == "builtin":
+            fn = BUILTIN.get(src.get("name"))
+            out.append((name, fn or (lambda name=name: (_ for _ in ()).throw(ValueError(f"no builtin source called {name}")))))
+        elif t == "google_news":
+            out.append((name, lambda s=src, kw=kw, name=name: google_news(s["query"], days=s.get("days", 7), hl=s.get("hl", "en-IN"),
+                                                                        gl=s.get("gl", "IN"), source=name, **kw)))
+        elif t == "reddit":
+            out.append((name, lambda s=src, name=name: reddit(s["sub"], name, s.get("pillar"), s.get("n", 15), s.get("period", "week"))))
+        elif t == "rss":
+            out.append((name, lambda s=src, kw=kw, name=name: rss(s["url"], source=name, **kw)))
+        elif t == "google_trends":
+            out.append((name, lambda s=src, name=name: [dict(i, pillar_hint=s.get("pillar") or i["pillar_hint"])
+                                                        for i in trends(s.get("geo", "IN"), name, s.get("n", 20))]))
+        elif t == "wikipedia_category":
+            out.append((name, lambda s=src, kw=kw, name=name: wikipedia_category(s["category"], s.get("lang", "en"), source=name, **kw)))
+        elif t == "wikipedia_mostread":
+            out.append((name, lambda s=src, kw=kw, name=name: wikipedia_mostread(s.get("lang", "en"), source=name, **kw)))
+        elif t == "calendar":
+            EMPTY_OK.add(name)
+            out.append((name, lambda s=src, kw=kw, name=name: calendar(s.get("days", 21), source=name, **kw)))
+        else:
+            out.append((name, lambda t=t: (_ for _ in ()).throw(ValueError(f"unknown source type {t!r} (see the top of tools/scout.py)"))))
+    return out
 
 
 def main():
-    items, errors, counts = [], [], {}
+    items, errors, counts, note = [], [], {}, None
+    try:
+        sources = plan()
+    except (ValueError, AttributeError) as e:
+        sources, note = [], f"topics/sources.json could not be read: {e}"
+    if sources is None:
+        sources, note = [], ("This channel has no topic source list yet (topics/sources.json), so nothing was fetched. "
+                             "Claude researches the topics from CHANNEL.md, or writes a source list first (docs/TOPICS.md).")
     try:  # previous run, so a source that fails today can fall back to its last results
         old = json.loads(OUT.read_text())["items"]
     except Exception:
         old = []
-    for name, fn in SOURCES:
+    for name, fn in sources:
         try:
             got = fn()
-            if not got:
+            if not got and name not in EMPTY_OK and getattr(fn, "__name__", "") != "festival_calendar":
                 raise RuntimeError("returned no items")
             items += got
             counts[name] = len(got)
@@ -404,15 +496,18 @@ def main():
             items += prev
             counts[name] = len(prev)
             errors.append({"source": name, "error": f"{type(e).__name__}: {e}"[:300] + (f" (reused {len(prev)} from last run)" if prev else "")})
+    if sources and not items:
+        note = "No source returned anything this time (see errors). Claude researches the topics from CHANNEL.md instead."
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps({"generated_at": dt.datetime.now(IST).isoformat(timespec="seconds"), "errors": errors,
-                               "counts": counts, "items": items}, ensure_ascii=False, indent=1))
+    OUT.write_text(json.dumps({"generated_at": dt.datetime.now(IST).isoformat(timespec="seconds"), "note": note, "errors": errors,
+                               "counts": counts, "items": items}, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{len(items)} candidates → {OUT.relative_to(ROOT)}")
     for k, v in counts.items():
-        print(f"  {k:<16} {v}")
+        print(f"  {k:<24} {v}")
     for e in errors:
         print(f"  ! {e['source']}: {e['error']}")
-    raise SystemExit(1 if not items else 0)
+    if note:
+        print(note)
 
 
 main()

@@ -20,8 +20,8 @@ work; none of them has been run on those systems yet. Test them in this order on
 | Text encoding | system default | UTF-8 forced for child processes | a non-Latin script in logs and files |
 
 Known gaps:
-- The built-in topic fetcher (`tools/scout.py`) knows one niche (purana, itihasa, Kerala temple legends). Other
-  niches use Claude's research written to `topics/shortlist.json`.
+- The topic fetcher (`tools/scout.py`) reads each channel's `topics/sources.json`; only its `builtin` fetchers know one niche (purana, itihasa, Kerala temple legends).
+  A channel without a source list uses Claude's research written to `topics/shortlist.json`.
 - `tools/script_len.py` learns the speaking rate from earlier episodes and starts from a Malayalam default; the first
   episodes in another language may be mis-estimated until a few have been voiced.
 - The shared prompt rules in `tools/art_style.py` include "respectful and devotional" and "never show a deity idol".

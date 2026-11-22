@@ -172,6 +172,11 @@ look, written for Reelsmith from the style guide's materials and colour sections
 does to their story; it is not the full style. A film-style episode is still written as its own page from the whole
 guide. A new slug in `PICKS` (`tools/lemo.py`) needs a renderer in `looks.js`, in the same order.
 
+The same command then renders that scene as a short moving clip in each puppet look (`storyboard/preview/<style>.mp4`,
+4 seconds, 540x960, silent), in the background, about five minutes for all eight. The picker shows the picture first
+and plays the clip on hover or tap once it is there, so the owner sees how each style moves and not only how it
+looks. The film-style sketches stay pictures. `--stills-only` skips the clips, `--wait` waits for them.
+
 ## `film-<slug>`: styles from the Lemo-Opuscar library
 
 Fourteen more all-code styles come from the Lemo-Opuscar library (github.com/lemomo-ai/lemo-opuscar, by Lemomo /

@@ -572,7 +572,7 @@ def episode_detail(ep_id):
             "vo_chars": sum(len((files.get(k) or "").strip()) for k in ("vo_txt", "cta_txt")),
             "purana": x["purana"], "frames_done": x["frames_done"], "clips_done": x["clips_done"],
             "storyboard": storyboard_detail(ep_id) if x["purana"] else None,
-            "style_previews": style_previews(ep_id), "chat_running": CHAT.is_running(ep_id),
+            "style_previews": style_previews(ep_id), "style_preview_clips": style_preview_clips(ep_id), "chat_running": CHAT.is_running(ep_id),
             "costs": {"frame_moda": 10, "clip_moda": 99, "voice_eleven": sum(len((files.get(k) or "")) for k in ("vo_txt", "cta_txt"))},
             "ig_url": x["status"].get("ig_url"),
             "audio": episode_audio(ep_id)}
@@ -1655,7 +1655,7 @@ PREVIEW_PROMPT = (
     "'drawn in code' section of brand/ART-STYLE.md). Make it read in every look: clear silhouettes with limbs away from the "
     "body, the main figure large (at least a third of the frame height), each figure's body, head and arms on their own layers "
     "at different depths, light-coloured details, a simple backdrop. Then run `python reel.py style_preview <this episode id>` "
-    "(it renders the drawing in every code style into storyboard/preview/). LOOK at storyboard/preview/code.jpg and "
+    "(it renders the drawing in every code style into storyboard/preview/, and returns once the pictures are done; the moving clips follow on their own in the background, do not wait for them). LOOK at storyboard/preview/code.jpg and "
     "storyboard/preview/shadow.jpg, fix the drawing once if the moment does not read, run the command again, and stop. "
     "Reply with one line saying what moment you drew.")
 
@@ -1666,6 +1666,17 @@ def style_previews(ep):
     for p in glob.glob(os.path.join(ROOT, ep, "storyboard", "preview", "*.jpg")):
         sid = os.path.splitext(os.path.basename(p))[0]
         if sid in STYLE_MODES:
+            out[sid] = media_url(p) + f"?v={int(os.stat(p).st_mtime)}"
+    return out
+
+
+def style_preview_clips(ep):
+    """{style id: url} of the moving previews. A clip older than its picture shows an earlier drawing and is left out."""
+    out = {}
+    for p in glob.glob(os.path.join(ROOT, ep, "storyboard", "preview", "*.mp4")):
+        sid = os.path.splitext(os.path.basename(p))[0]
+        jpg = p[:-4] + ".jpg"
+        if sid in STYLE_MODES and os.path.isfile(jpg) and os.stat(p).st_mtime >= os.stat(jpg).st_mtime:
             out[sid] = media_url(p) + f"?v={int(os.stat(p).st_mtime)}"
     return out
 

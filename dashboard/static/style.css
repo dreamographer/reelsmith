@@ -686,3 +686,6 @@ button.round-btn:disabled { opacity: .3; cursor: default; }
 /* numbered steps inside a panel (home page: open on your phone) */
 ol.steps { margin: 0; padding-left: 1.3em; }
 ol.steps li { margin: 6px 0; }
+
+.style-own .chip-play { left: auto; right: 8px; }
+.style-own video { cursor: pointer; }

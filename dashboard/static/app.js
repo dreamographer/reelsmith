@@ -865,11 +865,11 @@
       return "<div class=\"panel style-line\"><span>Art style: <b>" + esc(label(cur || state.styles.default)) + "</b></span>" +
         (swap && !d.clips_done_flag ? "<button class=\"btn btn-small btn-ghost\" type=\"button\" data-style-pick=\"" + swap + "\">Switch to " + esc(label(swap)) + "</button>" : "") + "</div>";
     }
-    const pv = d.style_previews || {};
+    const pv = d.style_previews || {}, pvc = d.style_preview_clips || {};
     const hasPv = Object.keys(pv).length > 0;
     const canPv = list.some((x) => x.frames === "code" && x.look);
     const pvLine = !canPv ? "" : hasPv
-      ? "<p class=\"small muted\">Pictures marked <b>this topic</b> are drawn from this episode's own story. On the film styles the picture is a quick <b>sketch</b> of the look; the episode itself is drawn in more detail. The others are stock samples.</p>"
+      ? "<p class=\"small muted\">Pictures marked <b>this topic</b> are drawn from this episode's own story. Cards marked <b>motion</b> play that scene moving: hover, or tap on a phone (the clips arrive a few minutes after the pictures). On the film styles the picture is a quick <b>sketch</b> of the look; the episode itself is drawn in more detail. The others are stock samples.</p>"
       : d.chat_running ? "<p class=\"small\"><span class=\"spinner\" style=\"display:inline-block;vertical-align:middle\"></span> Claude is drawing this topic in each code style. The pictures appear here in a few minutes.</p>"
       : "<p class=\"small\"><button class=\"btn btn-small\" type=\"button\" id=\"style-preview\">Show the code styles on this topic</button> <span class=\"muted\">Claude draws one picture of this story and it is shown in every code style. No credits.</span></p>";
     return "<section class=\"panel" + (waiting ? " gate" : "") + "\"><h2>" + (waiting ? "Choose the art style" : "Art style") + "</h2>" +
@@ -877,7 +877,9 @@
         : "Applies when the storyboard is made. " + (cur ? "Chosen: <b>" + esc(label(cur)) + "</b>." : "Nothing chosen yet (default: " + esc(label(state.styles.default)) + ").")) + "</p>" +
       pvLine + "<div class=\"style-grid\">" + list.map((it) =>
         "<div class=\"style-card" + (cur === it.id ? " on" : "") + "\">" +
-          (pv[it.id] ? "<div class=\"style-own\"><img loading=\"lazy\" alt=\"This topic in " + esc(it.label) + "\" src=\"" + esc(pv[it.id]) + "\"><span class=\"chip\">" + (it.frames === "film" ? "this topic, sketch" : "this topic") + "</span></div>" :
+          (pv[it.id] ? "<div class=\"style-own\">" + (pvc[it.id]
+              ? "<video muted loop playsinline preload=\"none\" aria-label=\"This topic moving in " + esc(it.label) + "\" poster=\"" + esc(pv[it.id]) + "\" src=\"" + esc(pvc[it.id]) + "\" data-style-video></video><span class=\"chip chip-play\">▶ motion</span>"
+              : "<img loading=\"lazy\" alt=\"This topic in " + esc(it.label) + "\" src=\"" + esc(pv[it.id]) + "\">") + "<span class=\"chip\">" + (it.frames === "film" ? "this topic, sketch" : "this topic") + "</span></div>" :
            it.sample_video ? "<video muted loop playsinline preload=\"none\" poster=\"" + esc(it.sample || "") + "\" src=\"" + esc(it.sample_video) + "\" data-style-video></video>"
             : it.sample ? "<img loading=\"lazy\" alt=\"\" src=\"" + esc(it.sample) + "\">" : "<div class=\"style-noimg\"></div>") +
           "<h3>" + esc(it.label) + "</h3><p class=\"small\">" + esc(it.about) + "</p>" +
@@ -896,6 +898,7 @@
     $$("[data-style-video]", el).forEach((v) => {
       v.onmouseenter = () => { v.play().catch(() => {}); };
       v.onmouseleave = () => { v.pause(); };
+      v.onclick = () => { if (v.paused) v.play().catch(() => {}); else v.pause(); };      // phones have no hover
     });
     $$("[data-style-pick]", el).forEach((b) => {
       b.onclick = async () => {

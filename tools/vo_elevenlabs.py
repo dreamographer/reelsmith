@@ -7,8 +7,9 @@ With --lang en the keys are "voice_en" instead (founder's English clone).
 reads  <episode-dir>/vo.txt   (script; [audio tags] direct the read and are not spoken)
 writes <episode-dir>/assets/audio/vo.mp3, <episode-dir>/data/words.json, <episode-dir>/data/vo-meta.json
 Several voices (founder, 18 Nov 2026): a line in vo.txt that starts with `@NAME:` is spoken by that character, with the
-voice id from <episode-dir>/voices.json ({"NAME": "voice_id", ...}); lines without a tag, and names missing from the
-file, use the narrator voice above. Each run of lines by one speaker is one API call; the parts are joined with ffmpeg
+voice from <episode-dir>/voices.json ({"NAME": "CAST_ROLE" or "voice_id", ...}); a role is looked up in the channel's
+cast (brand/voices.json, tools/voices.py), and a name with no entry that is itself a cast role uses that role. Lines
+without a tag, and names with no voice, use the narrator voice above. Each run of lines by one speaker is one API call; the parts are joined with ffmpeg
 and the word timings shifted, so captions work the same. No `@NAME:` line = one call, exactly as before.
 The API key comes from .env (ELEVENLABS_API_KEY), never from code.
 """
@@ -100,10 +101,8 @@ def main():
     a.lang = a.lang or ch_lang                                           # None: the voice service detects the language
     a.voice = a.voice or resolve_voice(ep, second)
     text = (ep / "vo.txt").read_text().strip()
-    try:
-        voices = {k.upper(): v for k, v in json.loads((ep / "voices.json").read_text()).items()}
-    except (OSError, ValueError):
-        voices = {}
+    from voices import resolve   # voices.json maps a character to a cast role (brand/voices.json) or a voice id
+    voices = {name: r["voice"] for name, r in resolve(ep).items() if r["voice"]}
     parts = split_speakers(text, voices, a.voice)
     (ep / "assets/audio").mkdir(parents=True, exist_ok=True)
     (ep / "data").mkdir(parents=True, exist_ok=True)

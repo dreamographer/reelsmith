@@ -1,17 +1,40 @@
-"""House art styles for purana episodes. One place for the prompt blocks used by storyboard.py and clips.py.
+"""House art styles. One place for the prompt blocks used by storyboard.py and clips.py.
 
 An episode picks its style with a one-word file: eNNN/storyboard/style.txt (one of STYLES below; the dashboard
 writes it from the style picker).
 No file = "storybook" (the look of e012/e013), so older episodes keep rendering the same.
 `storyboard.py eNNN --style flat` writes the file. The style is described for humans in brand/ART-STYLE.md.
 """
+import json
 import pathlib
+
+try:
+    from _paths import brand
+except ImportError:                                    # imported from outside tools/ (the dashboard adds tools/ first)
+    brand = None
 
 DEFAULT = "storybook"
 
-# Shared rules that hold in every style (founder rules, CLAUDE.md `purana` format).
-RULES = ("Respectful and devotional. No text, no letters, no watermark, no signature. "
-         "Keep the characters exactly as in the reference sheet. Never show a deity idol. ")
+
+# What the pictures of THIS channel must respect: its world (where and when stories are set), its picture rules and
+# notes on how its people are drawn. Each channel keeps them in channels/<slug>/brand/picture.json, written from its
+# CHANNEL.md and changed from the dashboard chat; brand/picture.json holds the neutral default. Nothing about one
+# channel lives in this file (owner, 8 Dec 2026: no channel's rules may reach another channel's pictures).
+def _picture():
+    out = {"world": "", "rules": "No text, no letters, no watermark, no signature. "
+                                 "Keep the characters exactly as in the reference sheet.", "people": "", "sets": ""}
+    try:
+        path = brand("picture.json") if brand else pathlib.Path(__file__).resolve().parent.parent / "brand" / "picture.json"
+        d = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+        out.update({k: str(d[k]).strip() for k in out if isinstance(d.get(k), str)})
+    except (OSError, ValueError):
+        pass
+    return {k: (v + " ") if v else "" for k, v in out.items()}
+
+
+PICTURE = _picture()
+WORLD, RULES, PEOPLE = PICTURE["world"], PICTURE["rules"], PICTURE["people"]
+SETS = PICTURE["sets"].strip()
 
 FLAT_LOOK = (
     "Flat graphic gouache illustration in the manner of mid-century picture books and screenprinted posters. "
@@ -34,8 +57,8 @@ PAINT_LOOK = (
     "Painterly 2D animated short film, oil-paint texture with visible brush strokes, warm natural light with "
     "clear sun shafts and soft dust in the air, rich earthy colours. Characters are strong caricatures with "
     "exaggerated proportions: long limbs, big expressive hands, a bold nose and brow, one memorable feature each; "
-    "readable silhouettes, dignified and never mocking. Gods, sages and elders are drawn noble and calm, not comic. "
-    "Sets are solid and lived-in: laterite walls, thatch, clay, brass, banana and coconut palms. "
+    "readable silhouettes, dignified and never mocking. " + PEOPLE + "Sets are solid and lived-in"
+    + (": " + SETS.rstrip(".") + ". " if SETS else ". ")
 )
 
 # What a clip must do when it is made straight from text (no start frame): one clear acted action per shot.
@@ -43,27 +66,25 @@ ACTING = ("One continuous shot, {seconds} seconds. Real character acting with we
           "with a start, a middle and an end, expressive face and hands, natural follow-through in cloth and hair. "
           "Camera: {motion}. Vertical 9:16, the main action in the middle band, calm top for a title. "
           "No text, no letters, no subtitles, no watermark, no morphing, no extra characters, faces stay the same. "
-          "If a reference sheet is given, keep every character exactly as drawn there. Never show a deity idol. "
-          "Shot: ")
+          "If a reference sheet is given, keep every character exactly as drawn there. " + RULES + "Shot: ")
 
 STYLES = {
     "storybook": {
         "scene": ("Warm painterly 2D storybook illustration, soft cel shading, textured brushwork, rich cinematic "
-                  "lighting, Pixar and Studio Ghibli inspired, ancient Kerala, vertical 9:16 composition with space at "
-                  "the top for a title, respectful and devotional, no text, no letters, no watermark. Keep the "
-                  "characters exactly as in the reference sheet. Never show a deity idol. Scene: "),
+                  "lighting, Pixar and Studio Ghibli inspired. " + WORLD + "Vertical 9:16 composition with space at "
+                  "the top for a title. " + RULES + "Scene: "),
         "sheet": ("Character reference sheet, warm painterly 2D storybook illustration (soft cel shading, gentle "
-                  "textured brushwork, Pixar and Studio Ghibli inspired), ancient Kerala setting, plain warm cream "
+                  "textured brushwork, Pixar and Studio Ghibli inspired). " + WORLD + "Plain warm cream "
                   "background, characters standing side by side, full body, front view, consistent design, no text, "
                   "no labels: "),
         "motion": ("Gentle cinematic storybook animation, keep the painterly style and characters exactly. {motion}. "
                    "Subtle natural movement only: breathing, blinking, cloth and leaves moving, light flicker. Slow "
                    "camera. No fast motion, no morphing, no new characters, faces stay the same."),
-        "video": ("Warm painterly 2D storybook animation, soft cel shading, textured brushwork, ancient Kerala. "
+        "video": ("Warm painterly 2D storybook animation, soft cel shading, textured brushwork. " + WORLD
                   + ACTING),
     },
     "caricature": {
-        "scene": (PAINT_LOOK + "Vertical 9:16 composition with space at the top for a title. " + RULES + "Scene: "),
+        "scene": (PAINT_LOOK + WORLD + "Vertical 9:16 composition with space at the top for a title. " + RULES + "Scene: "),
         "sheet": ("Character reference sheet. " + PAINT_LOOK +
                   "Plain warm cream background, characters standing side by side, full body, front view, "
                   "consistent design, no text, no labels: "),
@@ -74,7 +95,7 @@ STYLES = {
     },
     "flat": {
         "scene": (FLAT_LOOK +
-                  "Ancient India, Kerala where the story is set there. Vertical 9:16 composition built on one strong "
+                  WORLD + "Vertical 9:16 composition built on one strong "
                   "diagonal, one large foreground shape, the characters in the middle band, calm space at the top for "
                   "a title; keep the lowest fifth simple (ground or a foreground shape, no faces or key details there). "
                   "The picture fills the whole frame edge to edge: no border, no blank band, no margin. " + RULES + "Scene: "),
@@ -141,8 +162,8 @@ INFO = [
     {"id": "clay", "label": "Clay (all code)", "cost": "0 credits",
      "about": "Rounded plasticine shapes with thumb marks and a soft sheen, 12 pictures a second like stop-motion."},
     {"id": "caricature", "label": "Oil-paint caricature", "cost": "about 1,100 credits",
-     "about": "Painterly light, exaggerated characters, more acting in the clips. Gods and sages stay dignified."},
-    {"id": "storybook", "label": "Storybook (e012, e013)", "cost": "about 1,100 credits",
+     "about": "Painterly light, exaggerated characters, more acting in the clips. Everyone stays dignified."},
+    {"id": "storybook", "label": "Storybook", "cost": "about 1,100 credits",
      "about": "Warm painterly storybook with soft shading: the first look of the channel."},
 ]
 
@@ -150,7 +171,6 @@ INFO = [
 # `film-<slug>`: styles from the Lemo-Opuscar library (tools/lemo.py). Each scene is drawn as a web page (canvas, WebGL)
 # and captured frame by frame (tools/film_scenes.py). No image model. Listed only while the library is fetched.
 def _film_styles():
-    import json
     try:
         import lemo
     except ImportError:
@@ -158,22 +178,25 @@ def _film_styles():
     if not lemo.ready():
         return
     at = next((i for i, it in enumerate(INFO) if it["id"] == "caricature"), len(INFO))
-    for slug in lemo.PICKS:
-        p = lemo.LIB / "styles" / slug / "style.json"
-        if not p.exists():
-            continue
-        try:
-            meta = json.loads(p.read_text(encoding="utf-8"))
-        except ValueError:
-            continue
+    for meta in lemo.offered():
+        slug = meta["slug"]
         sid = "film-" + slug
+        featured = slug in lemo.PICKS
         STYLES[sid] = STYLES["flat"]
         MODES[sid] = {"frames": "film", "clips": "film", "slug": slug}
         uses = ", ".join(meta.get("uses", [])[:3])
-        INFO.insert(at, {"id": sid, "label": f"{meta.get('en', slug)} (film, all code)", "cost": "0 credits", "poster": slug,
-                         "about": f"Drawn in the browser and captured frame by frame. {('Suits: ' + uses + '. ') if uses else ''}"
-                                  "Richer light and jointed figures; takes Claude longer to write."})
-        at += 1
+        cat = meta.get("category_en", "")
+        about = "Drawn in the browser and captured frame by frame. " + (f"Suits: {uses}. " if uses else "")
+        about += ("Built from real material (archive film, photos, scans) that Claude finds under free licences. "
+                  if cat in lemo.MATERIAL else "")
+        about += "Richer light and jointed figures; takes Claude longer to write." if featured else "Takes Claude longer to write."
+        item = {"id": sid, "label": f"{meta.get('en', slug)} (film, all code)", "cost": "0 credits", "poster": slug,
+                "category": cat, "featured": featured, "about": about}
+        if featured:                                   # featured: next to the house styles; the rest at the end
+            INFO.insert(at, item)
+            at += 1
+        else:
+            INFO.append(item)
 
 
 _film_styles()

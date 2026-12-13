@@ -28,7 +28,7 @@ panel of a channel dashboard (which starts you in this folder with a context lin
 | `reel.py` | command line: choose a channel, run a tool, check the machine |
 | `dashboard/` | one channel's dashboard (server, UI, chat runner, Telegram approvals). One process per channel |
 | `tools/` | the pipeline scripts. `_paths.py` decides which channel a command works on. `guides.py` holds the setup steps for every key and tool |
-| `brand/` | shared guides and assets: `ART-STYLE.md`, storytelling guides, fonts, music bed, examples, style samples |
+| `brand/` | shared engine assets only: `ART-STYLE.md`, fonts, drawing examples, style samples. No music, sounds, storytelling guide or other channel content |
 | `channel-template/` | what a new channel starts from |
 | `channels/<slug>/` | one channel. **Not in git.** See below |
 | `.env` | shared keys. **Never read, print, search or copy it.** `.env.example` lists what goes in it |
@@ -42,12 +42,12 @@ Inside `channels/<slug>/`:
 | `CHANNEL.md` | the channel's identity and rules |
 | `settings.json` | voice, schedule (`runner`, `publish`), caption font. The dashboard writes it |
 | `.env` | this channel's keys (Instagram, Telegram). **Never read, print, search or copy it** |
-| `brand/` | the channel's own overrides: a file here wins over the same path in the shared `brand/` |
+| `brand/` | the channel's own: `music/` (beds, `library.json`), `voices.json` (the cast: character voices by role), `sounds/`, `endcredit/`, `STORYTELLING.md`, `examples/`, `picture.json` (world, picture rules, people: added to every image and clip prompt), `endcard.json` (title, follow line, handle); `fonts/` adds to the shared fonts |
 | `topics/` | `candidates.json`, `shortlist.json`, `calendar.json`, `LEARNINGS.json` |
 | `eNNN-slug/` | one episode (name matches `^e\d{3}-[a-z0-9-]+$`) |
 | `ready-to-post/<episode>/` | post kit: reel, cover, caption, first comment |
 | `dashboard-data/` | chats, jobs, logs, Telegram pairing. Do not edit |
-| `.trash/` | where "removed" files go. Nothing is ever hard-deleted |
+| `.trash/` | where "removed" files go while an episode is in production. Emptied for an episode once it is posted |
 
 Inside an episode:
 
@@ -57,9 +57,10 @@ Inside an episode:
 | `research/RESEARCH.md` | facts, each with its sources; conflicts between versions |
 | `SCRIPT.md` | scene table: number, time, narration, English, picture, fact references |
 | `vo.txt` | the narration as voiced, one line per scene, with `[audio tags]`; `@NAME:` starts a character's line |
-| `voices.json` | optional: `{"NAME": "elevenlabs voice id"}` for character lines |
+| `voices.json` | each `@NAME:` → a cast role of the channel (`brand/voices.json`) or an ElevenLabs voice id (`python reel.py voices`) |
 | `caption.txt`, `first-comment.txt` | the post text and the sources comment |
-| `auto-reply.json` | optional: keyword, public replies and messages for a comment-to-message tool (docs/PRODUCTION.md) |
+| `auto-reply.json` | optional: keyword, public replies and the resource message; sent by `tools/ig_comments.py` when the channel's comment replies are on (docs/PRODUCTION.md) |
+| `comments.json` | written by `tools/ig_comments.py`: which keyword comments were answered and messaged. Do not edit |
 | `storyboard/scenes.json` | per scene: `n`, `vo`, `en`, `prompt`, `motion`, `sfx`, optional `seconds`, then `image`, `clip` |
 | `storyboard/style.txt` | the art style. **The owner sets it in the dashboard. Never change it yourself** |
 | `storyboard/characters.txt`, `characters.png` | cast description and reference sheet (image styles) |
@@ -88,12 +89,37 @@ runs one command for another channel. In the dashboard chat the channel is alrea
    and make the storyboard (`python reel.py storyboard <episode>`). Then stop.
 4. **Gate 1: the owner approves the storyboard.** That approval authorises production of this episode: clips, sound
    effects from the web, voice, build, render run as one job with no further questions.
-5. **Gate 2: the owner approves the video.** With `runner.auto_publish` on, that publishes it; otherwise the owner
-   presses Publish.
-6. **Posted.** Stats are pulled on a schedule; cleanup moves leftovers to `.trash/`.
+5. **Gate 2: the owner approves the video**, with one of two buttons (dashboard Review tab and Telegram, owner,
+   10 Dec 2026): **Approve & post** publishes it now (normal or trial reel, chosen with the button); **Approve only**
+   keeps it ready, and it posts from the Publish tab or with the daily posting job. `runner.auto_publish` only
+   applies when an approval comes without that choice.
+6. **Posted.** Stats are pulled on a schedule; cleanup (`tools/cleanup.py`, run by the publish step) deletes the
+   episode's videos, audio and pictures for good, its `.trash/` entries too, and keeps only the records: status and
+   metrics, topic, script, narration text, caption, sources, research text, `scenes.json`, one thumbnail.
+
+At gate 1 the owner can also **change the art style** (Storyboard tab → Change style; a rejected episode comes back
+the same way): `restyle()` in `dashboard/server.py` keeps the research, narration, caption and recorded voice, moves
+the old frames, drawing code, film page, clips and renders to `.trash/`, and asks Claude to redraw only the picture
+side. Claude still never changes `style.txt` itself.
 
 Stop at each gate and say what is waiting. If the owner asks for changes, make them, say what changed, and stop at
 the same gate again.
+
+### Full automation (per channel, owner, 8 Dec 2026)
+
+`settings.json` → `automation` (`enabled`, `start`, `post_from`, `post_to`, `styles`), switched on in Topics → Full
+automation. The only human step is the topic queue. Backlog limit `max_waiting` (default 7, counting videos still being made):
+when full, makes pause; when a post frees a place, the next make runs at once. Three makes a day at fixed times 5 h apart (from `start`), each
+taking the top queued topic in a random style from the channel's `styles` pool; Claude writes and draws the storyboard
+with no gate (the runner message says FULL AUTOMATION: check your own work, then finish), the dashboard approves it,
+produces, and puts the video in the posting queue. One post a day at a random time between `post_from` and
+`post_to`: 5 h before it the video goes to Telegram (post now / trial / changes / don't post); with no answer it posts
+as a normal reel. A declined video, or one sent back for changes, hands the day to the next ready video with a fresh
+5 h window if that still posts by `post_to`. Each step gets two tries; a step that fails twice stops that episode and
+says so on Telegram. While it is on, that channel's daily runner and daily posting job stay idle. Switching it on is
+the owner's standing authorisation to spend the production credits of every episode it makes. Code:
+`dashboard/automation.py` (when) and "Full automation" in `dashboard/server.py` (what). Claude still never approves
+anything and never posts: the dashboard does, on the owner's standing choice.
 
 ## Art styles
 
@@ -105,7 +131,7 @@ Defined in `tools/art_style.py`, described in `brand/ART-STYLE.md`. The owner pi
 | `flat-coded` | image model | coded motion (`tools/code_clips.py`) | yes, frames only |
 | `code` (paper puppet), `shadow` (shadow play), `blockprint` (four-ink print), `papercraft`, `stopmotion`, `collage`, `origami`, `clay` | drawn in code (`tools/puppet.py`) | rendered from the same code | no |
 
-| `film-<slug>` (14 styles from the Lemo-Opuscar library: shadow puppetry, paper-cut, ink wash, woodcut…) | one web page per episode in `storyboard/film/`, captured frame by frame (`tools/film_scenes.py`) | rendered from the same page | no, but needs `python reel.py lemo fetch` |
+| `film-<slug>` (96 styles from the Lemo-Opuscar library: 14 featured story looks such as shadow puppetry, ink wash, woodcut, plus explainers, diagrams, data, documentary, cartoons, print, games…) | one web page per episode in `storyboard/film/`, captured frame by frame (`tools/film_scenes.py`) | rendered from the same page | no, but needs `python reel.py lemo fetch` |
 
 `vendor/lemo-opuscar/` is someone else's library, fetched at a pinned version and not in git. Read its guides, never
 edit it, never copy its text or demo drawings into this repository or into an episode. For a film style use only the
@@ -113,6 +139,23 @@ picture side of its guides; voice, music, sound, captions and mix stay with Reel
 
 The dashboard shows the Moda styles only while the Moda CLI is installed and logged in. `storyboard` and `clips`
 hand over to the right tool for the style, so the same commands and buttons work for all of them.
+
+## Channels never share context
+
+Owner's rule, 8 Dec 2026: one channel's topics, story structure, tone, rules and look never reach another channel.
+- Anything that belongs to one channel lives in its folder: `CHANNEL.md`, `settings.json`, `topics/`, `brand/`
+  (`picture.json`, `endcard.json`, `STORYTELLING.md`, fonts, music). The engine (`tools/`, `dashboard/`, shared
+  `brand/`, `docs/`) holds only what every channel uses; never write one channel's rules, words or examples into it.
+- No shared music, sounds, character voices (cast), end credit, end card or storytelling guide (owner, 12 Dec 2026). Tools read them only from
+  the channel's own `brand/` (`tools/_paths.own()`), never with a fallback to the shared folder. An episode with no
+  music bed gets one from its channel's library or a licensed recording found on the web (`python reel.py music
+  auto`); music is never generated.
+- Every Claude run the dashboard starts (chat, runner, full automation, setup) uses `claude-opus-5-5` only, its
+  subagents and helper model included (`MODEL` in `dashboard/chat.py`; owner, 12 Dec 2026).
+- The dashboard chat runs Claude with no CLAUDE.md from folders above this one and with Claude's memory off
+  (`dashboard/chat.py`, `isolation()`), so a channel's chat knows only the engine and its own channel files.
+- The owner customises a channel from its dashboard chat (global scope); `dashboard/chat-system.md` maps each
+  request to the file it changes.
 
 ## Rules that hold on every channel
 
@@ -140,10 +183,14 @@ hand over to the right tool for the style, so the same commands and buttons work
   for a video the owner approved. `ig_publish --dry` is the only form you may run on your own.
 - Never set a review to approved, and never edit `posted_at`, `ig_url` or `metrics`.
 - Normal or trial reel is the owner's choice (Publish tab per episode, schedule form for the channel default). It
-  cannot be changed after posting, so never set or change `publish.trial` yourself.
+  cannot be changed after posting, so never set or change `publish.trial` on your own: only when the owner asks in
+  the dashboard chat, after a `[[CONFIRM: …]]` they accept (same for `publish.enabled`, `publish.time`,
+  `publish.per_day` and `runner.auto_publish`).
 
 **Files**
 - Never hard-delete. To remove something, `tools/_paths.trash()` (the tools use it) moves it to the channel's `.trash/`.
+  The one exception is `tools/cleanup.py` on a **posted** episode (owner's rule, 27 Nov 2026): it deletes that episode's
+  media for good. Never run it with `--force`, and never delete anything of an unposted episode.
 - Never overwrite a render; never change another episode, another channel, `tools/`, `dashboard/` or shared `brand/`
   while producing an episode. Changing the engine itself is a separate task the owner asks for.
 - Never change `storyboard/style.txt`, `settings.json` schedule values or `channel.json` unless the owner asks.
@@ -171,10 +218,12 @@ python reel.py storyboard <episode>               # character sheet + missing fr
 python reel.py storyboard <episode> --scene 4 --note "what to change"
 python reel.py clips <episode> [--scene 4]        # clips for the episode's style
 python reel.py scene_sfx <episode>                # sound effects from the web, per scenes.json
+python reel.py voices find --gender female --age old   # search ElevenLabs voices (free); voices cast | fill <episode>
 python reel.py vo_elevenlabs <episode>            # narration (CREDITS: confirm unless in approved production)
 python reel.py build_story <episode>              # timeline, mix, captions data
 python reel.py check_mix <episode>                # must say PASS before rendering
 python reel.py fast_render <episode>              # final video, next free -vN
+python reel.py check_sync <episode>               # must say PASS: audio and video in sync, lines on their scenes
 python reel.py make_post_kit <episode> <file>     # after the video is approved
 python reel.py code_scenes --file brand/examples/code-scene-s03.py --out out.png --look shadow   # try a drawing
 ```
@@ -182,6 +231,11 @@ python reel.py code_scenes --file brand/examples/code-scene-s03.py --out out.png
 `<episode>` is the folder name inside the channel, for example `e003-the-lamp-that-never-went-out`.
 
 ## When something fails
+
+The owner can stop any work at any time (owner, 10 Dec 2026): Stop in the chat bar, on every running job, on an
+episode's "Claude is working" line, and Stop everything on the Jobs page. A stop ends the Claude run or tool and every
+program it started; what was already saved stays, and an automated episode pauses until the owner presses Resume.
+After a stop, do not pick the stopped work up again on your own: wait for the owner's next message.
 
 Read the job log (dashboard Jobs page, or the tool's output), fix the cause, run it again. A tool that finds a render
 already paid for collects it instead of paying twice (`assets/clips/tasks.json`). If a paid call errors without a

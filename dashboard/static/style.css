@@ -334,6 +334,10 @@ details.panel > summary { cursor: pointer; }
 .style-card p { margin: 0 2px; }
 .style-card .btn { margin: 8px 2px 0; align-self: flex-start; }
 .style-card .btn { margin-top: auto; }
+.style-more { margin-top: 18px; }
+.style-more > summary { cursor: pointer; padding: 8px 0; }
+.style-cats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.style-cats .btn { margin: 0; }
 .style-line { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 20px; }
 .sched { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 14px; }
 .sched summary { cursor: pointer; }
@@ -679,13 +683,48 @@ button.round-btn:disabled { opacity: .3; cursor: default; }
 .bed b { text-transform: capitalize; font-weight: 600; }
 .bed audio { width: 100%; height: 36px; }
 
-/* a style card showing the episode's own topic */
-.style-own { position: relative; }
-.style-own .chip { position: absolute; left: 8px; top: 8px; background: var(--inv); color: var(--inv-text); }
-
 /* numbered steps inside a panel (home page: open on your phone) */
 ol.steps { margin: 0; padding-left: 1.3em; }
 ol.steps li { margin: 6px 0; }
 
-.style-own .chip-play { left: auto; right: 8px; }
-.style-own video { cursor: pointer; }
+/* Full automation panel (Topics page) */
+#auto.auto-on { box-shadow: inset 0 0 0 1px var(--inv); }
+.auto-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin: 10px 0; }
+.auto-grid h3 { margin: 0 0 6px; font-size: .9rem; }
+.auto-list { margin: 0; padding-left: 18px; font-size: .85rem; }
+.auto-list li { margin: 2px 0; }
+.auto-log { white-space: pre-wrap; font-size: .75rem; max-height: 220px; overflow: auto; }
+.auto-pool { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.chip-x { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 0 0 4px; font-size: 1rem; line-height: 1; }
+.auto-group { margin: 4px 0; }
+.auto-group > summary { cursor: pointer; padding: 4px 0; }
+.auto-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 4px 12px; padding: 4px 0 8px; }
+.auto-set > summary { cursor: pointer; padding: 6px 0; }
+
+/* Keyword + private message forms (Post tab, Tracking → Comment replies) */
+.kw-form { display: grid; gap: 10px; margin: 8px 0; }
+.kw-form label { display: grid; gap: 4px; font-size: .85rem; }
+.kw-form input[type=text], .kw-form input[type=url], .kw-form textarea { width: 100%; box-sizing: border-box; }
+.kw-key input { max-width: 240px; text-transform: none; }
+.kw-replies { display: grid; gap: 6px; }
+.kw-card { padding: 10px 12px; border-radius: var(--r-md); background: var(--panel-2); margin: 10px 0; }
+.kw-channel > summary { cursor: pointer; padding: 8px 0; }
+
+/* Stop (owner, 10 Dec 2026) */
+.msg.stopped { align-self: stretch; background: var(--panel); color: var(--muted); font-size: .82rem; }
+.chat-running #chat-stop { margin-left: auto; }
+
+/* video gate: Approve & post / Approve only */
+.approve-post{margin:8px 0}
+.approve-post select{max-width:320px}
+.approve-post small{display:block;margin-top:4px}
+
+/* character voices */
+.cast-map { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.cast-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cast-row b { min-width: 110px; }
+.cast-row select { flex: 1; min-width: 200px; max-width: 420px; }
+.cast-find { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.cast-find input[type=text] { flex: 1; min-width: 180px; }
+.cast-add { display: flex; gap: 6px; flex-wrap: wrap; }
+.cast-add input { flex: 1; min-width: 110px; }

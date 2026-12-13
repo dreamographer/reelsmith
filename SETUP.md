@@ -49,7 +49,7 @@ engine works with what is connected and the home page shows what is missing.
 |---|---|---|---|
 | **Claude Code** (logged in) | writes research, scripts, scene code; runs the dashboard chat and the daily runner | yes | its own login |
 | **ElevenLabs** | the narration voice | yes, to make a finished video | `ELEVENLABS_API_KEY` in `.env` (repository root) |
-| **Film-style library** | 14 more all-code art styles (shadow puppetry, paper-cut, ink wash…) | no | none: `python reel.py lemo fetch` (needs Node.js and git) |
+| **Film-style library** | 96 more all-code art styles (shadow puppetry, ink wash, whiteboard, data viz, newsreel, pixel RPG…) | no | none: `python reel.py lemo fetch` (needs Node.js and git) |
 | **Moda** | image frames and AI motion clips | no. Without it only the eight code styles show (paper puppet, shadow play, block print, papercraft, paper stop-motion, collage, origami, clay) | its own login (`moda login`) |
 | **Instagram** | post the reel, pull view counts | no. Without it the owner posts by hand from `ready-to-post/` | `IG_TOKEN`, `IG_USER_ID` in `channels/<slug>/.env` |
 | **Telegram** | approve storyboards and videos from the phone | no | `TELEGRAM_BOT_TOKEN` in `channels/<slug>/.env` |
@@ -87,12 +87,15 @@ After each one, run `python reel.py doctor` again. Do not move on with a red ite
    time, in plain words, and write the answers into the file:
    - who watches, and why they would follow
    - what a good topic is, where topics come from, what to stay away from
-   - how a story should sound. If the language is Malayalam, show them `brand/STORYTELLING-ML.md`. For any other
-     language, write `channels/<slug>/brand/STORYTELLING.md` for that language (teller's voice, sentence shape,
-     first and last line, how characters speak, words to avoid), write a 60-second sample script with it, and
+   - how a story should sound. Write `channels/<slug>/brand/STORYTELLING.md` for this channel's language and kind of
+     story: teller's voice, sentence shape, first and last line, how characters speak, words to avoid (every
+     channel has its own; never copy another channel's). Write a 60-second sample script with it, and
      revise until the owner says it sounds right. Keep the approved sample as `brand/examples/reference-vo.txt`.
    - closing line, caption pattern, hashtags
-   - respect rules for pictures
+   - respect rules for pictures: write them, with where and when the stories are set and how people are drawn,
+     into `channels/<slug>/brand/picture.json` (`world`, `rules`, `people`, `sets`; pattern: the shared `brand/picture.json`).
+     Every picture prompt of this channel carries them, and no other channel sees them
+   - end card: title, follow line and handle in `channels/<slug>/brand/endcard.json`
 4. **Voice.** In the channel dashboard, Voice and build tab: the owner pastes an ElevenLabs voice id and saves it as
    the channel voice. Suggest two or three voices that suit the language and the teller; a voice made for another
    language will carry an accent.
@@ -110,7 +113,9 @@ After each one, run `python reel.py doctor` again. Do not move on with a red ite
 
 ## More channels
 
-Repeat part 3. Channels share the engine, the shared `.env` and the art styles; everything else is separate. To copy
+Repeat part 3. Channels share the engine, the shared `.env` and the art styles; everything else is separate: each
+channel's chat sees only its own folder, and the owner changes a channel's topics, story structure, look and
+schedule from that channel's dashboard chat. To copy
 a channel to another machine, copy its `channels/<slug>/` folder (keep its `.env` out of anything shared), and run
 only one copy of a channel at a time: two running copies would both pick topics and both post.
 

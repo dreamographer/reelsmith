@@ -76,7 +76,7 @@ GUIDES = {
         ],
     },
     "lemo": {
-        "why": "Adds 14 more art styles drawn in code (shadow puppetry, paper-cut, ink wash, woodcut, stained glass, watercolor and others) from the free Lemo-Opuscar library. No credits. The other styles work without it.",
+        "why": "Adds 96 more art styles drawn in code (shadow puppetry, ink wash, watercolor, whiteboard explainer, data viz, newsreel, pixel RPG and many others) from the free Lemo-Opuscar library. No credits. The other styles work without it.",
         "time": "5 minutes, free; needs Node.js and git, about 60 MB",
         "steps": [
             "Make sure the Node.js line above says Ready.",
@@ -112,10 +112,11 @@ GUIDES = {
             "Back in business.facebook.com **Settings → Accounts → Apps**: your new app should be listed. If it is not, click **Add**, choose \"Connect an app ID\" and paste the app's ID (shown at the top of the app's page).",
             "**Settings → Users → System users → Add**. Name it `reelsmith`, role **Admin**, create.",
             "Select that system user and click **Assign assets**. Under **Instagram accounts** tick the channel's account with full control. Under **Apps** tick your app with full control. Save.",
-            "Still on the system user, click **Generate token**. Choose your app. Expiry: **Never**. Tick the permissions for: basic profile, content publish, manage comments, manage insights (their names start with `instagram_`), plus `business_management`. Click **Generate**.",
+            "Still on the system user, click **Generate token**. Choose your app. Expiry: **Never**. Tick the permissions for: basic profile, content publish, manage comments, manage insights, manage messages (their names start with `instagram_`), plus `business_management`, `pages_show_list` and `pages_messaging` if they are listed. Click **Generate**. (Manage messages is for comment replies that send the resource by private message.)",
             "Copy the long token that appears. It is shown only once.",
             "Paste it in the box below and press **Save**, then **Test**. Test shows the account's name and saves the account id for you.",
             "Meta moves these menus now and then. If a step does not match what you see, ask Claude in the channel's chat: \"help me get the Instagram token\", and it will go through Meta's current page with you.",
+            "Only for private messages to people who comment a keyword (Tracking page, Comment replies): while the app is in Development mode Instagram delivers messages only to people who have a role on the app. To message everyone, open the app on developers.facebook.com, **App Review → Permissions and features**, request **Advanced Access** for the messaging permission (it asks for business verification and a short screen recording), and wait for Meta's answer, usually days to a few weeks. Public replies under comments work without this.",
         ],
         "after": "Next: install cloudflared (line below) to post from this computer, then switch on posting and stats in the channel dashboard.",
     },

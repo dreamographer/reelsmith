@@ -82,6 +82,14 @@ def brand(rel):
     return ENGINE / "brand" / rel
 
 
+def own(rel):
+    """A file that belongs to one channel only (music, sounds, end credit, end card, storytelling guide): always
+    channels/<slug>/brand/<rel>, never a shared fallback, so one channel's content cannot reach another's reels."""
+    if not HAS_CHANNEL:
+        return ENGINE / ".no-channel" / rel   # a path that does not exist
+    return CHANNEL / "brand" / rel
+
+
 def exe(name):
     """Full path of a command-line program (so `moda`, `npx`, `claude` also start on Windows, where they are .cmd files)."""
     return shutil.which(name) or name

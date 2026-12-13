@@ -1,0 +1,7 @@
+{
+ "_about": "Neutral default. Each channel writes its own channels/<slug>/brand/picture.json from its CHANNEL.md (world = where and when its stories are set; rules = added to every picture and clip prompt; people = how its people are drawn; sets = what its places are made of). Change a channel's copy from its dashboard chat.",
+ "world": "",
+ "rules": "No text, no letters, no watermark, no signature. Keep the characters exactly as in the reference sheet.",
+ "people": "",
+ "sets": ""
+}

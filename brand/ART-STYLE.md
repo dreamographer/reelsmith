@@ -83,7 +83,7 @@ Leave out, because they fight the style: "cinematic lighting", "golden rim light
 
 ## What does not change
 
-The channel's respect rules (its `CHANNEL.md`) hold in every style, and so do these: no text in frames, characters stay as on the sheet. The shared prompt blocks also say "respectful and devotional" and "never show a deity idol", which suit the first channel; a channel with other needs edits `RULES` in `tools/art_style.py`.
+The channel's respect rules (its `CHANNEL.md`) hold in every style, and so do these: no text in frames, characters stay as on the sheet. Each channel's picture context lives in its own `channels/<slug>/brand/picture.json` (`world`: where and when its stories are set; `rules`: added to every image and clip prompt; `people`: how its people are drawn; `sets`: what its places are made of). `tools/art_style.py` holds only looks, nothing about any one channel; with no channel file the neutral `brand/picture.json` is used. The owner changes a channel's file from its dashboard chat.
 
 ## Direct clips (no storyboard frames)
 
@@ -156,34 +156,23 @@ Each would be a new entry in `tools/art_style.py` plus a renderer or a look. Lis
 - If the model keeps adding outlines or gradients, tighten `FLAT_LOOK` in `tools/art_style.py`, or generate one approved frame of our own and pass it as a second style reference.
 - Later: layered frames (background plate and characters generated separately) for real parallax and code animation.
 
-## Style previews from the topic
-
-When the runner picks a topic and waits for the art style, Claude draws one picture of that topic's key moment
-(`storyboard/code/preview.py`, a normal `tools/puppet.py` scene) and `python reel.py style_preview <episode>` shows it
-in every puppet look (`storyboard/preview/<style>.jpg`). The style picker shows these in place of the stock samples,
-marked "this topic". It costs no credits: one short drawing by Claude, eight free renders. Switch it off with
-`"style_previews": false` under `runner` in `settings.json`. The image-model styles keep their stock samples (a
-preview would cost credits). If a puppet style is chosen, the storyboard reuses the preview's figures.
-
-The `film-<slug>` styles get a topic picture from the same drawing, with no extra drawing by Claude: the command
-exports the shapes of `preview.py` and `brand/examples/film-preview/looks.js` re-makes them once per film style
-(`storyboard/preview/film-<slug>.jpg`, marked "this topic, sketch"). Each renderer there is a short sketch of the
-look, written for Reelsmith from the style guide's materials and colour sections. It shows the owner what the style
-does to their story; it is not the full style. A film-style episode is still written as its own page from the whole
-guide. A new slug in `PICKS` (`tools/lemo.py`) needs a renderer in `looks.js`, in the same order.
-
-The same command then renders that scene as a short moving clip in each puppet look (`storyboard/preview/<style>.mp4`,
-4 seconds, 540x960, silent), in the background, about five minutes for all eight. The picker shows the picture first
-and plays the clip on hover or tap once it is there, so the owner sees how each style moves and not only how it
-looks. The film-style sketches stay pictures. `--stills-only` skips the clips, `--wait` waits for them.
-
 ## `film-<slug>`: styles from the Lemo-Opuscar library
 
-Fourteen more all-code styles come from the Lemo-Opuscar library (github.com/lemomo-ai/lemo-opuscar, by Lemomo /
-LemoLab), fetched into `vendor/lemo-opuscar/` with `python reel.py lemo fetch`: shadow puppetry, red paper-cut,
-paper-cut lightbox, paper pop-up book, Chinese ink wash, ukiyo-e, woodcut, stained glass, gilded illumination, crayon
-picture book, watercolor, scratchboard long take, silhouette rhythm, vintage engraving collage. The library has 100;
-`python reel.py lemo list` shows all, and `PICKS` in `tools/lemo.py` decides which the picker offers.
+96 more all-code styles come from the Lemo-Opuscar library (github.com/lemomo-ai/lemo-opuscar, by Lemomo /
+LemoLab; the same library the `lemo-opuscar` Claude plugin uses), fetched into `vendor/lemo-opuscar/` with
+`python reel.py lemo fetch`. `python reel.py lemo list` shows them all.
+
+- **Featured (14)**, next to the house styles in the picker, each with a topic sketch (below): shadow puppetry, red
+  paper-cut, paper-cut lightbox, paper pop-up book, Chinese ink wash, ukiyo-e, woodcut, stained glass, gilded
+  illumination, crayon picture book, watercolor, scratchboard long take, silhouette rhythm, vintage engraving collage.
+  `PICKS` in `tools/lemo.py`.
+- **More film styles (82)**, folded under the featured ones with a category filter: graphic & type, cartoons, sketch
+  & board (whiteboard, chalkboard, stick-figure, sketchnote), line diagrams, data & maps, screens & interfaces, 3D &
+  miniature, light & lines, film & tape, print, painting, games, and the material-based ones (edit & documentary,
+  instruments & evidence: built from real archive film, photos, scans or imagery, each piece public domain, CC0 or CC
+  BY and credited in the first comment). The picker shows the library's own poster for these.
+- **Not offered (3)**: comic history cartoon, manga panels, text flash cuts. They draw with an image generator
+  (`"needs": ["image-generation"]`), and the library forbids drawing their characters in code instead.
 
 How they differ from the `tools/puppet.py` styles:
 
@@ -204,4 +193,8 @@ Rules for a film-style episode:
 - The channel's respect rules for pictures still apply (CHANNEL.md).
 - Check your own work before the owner sees it: `python reel.py film_scenes <episode> --sheet` gives one picture a
   second per scene; look for a subject that is too small, stiff poses, blank frames, same-colour overlaps.
-- Not tested yet on a full episode (19 Nov 2026): only the render path was tested, with a small starter scene.
+- If the style's `STYLE.md` names tools in `demo/tools/` (finding and logging footage, maps, scans),
+  `python reel.py lemo demo <slug>` fetches them; copy them into `storyboard/film/` and run them there. Packages a
+  `STYLE.md` lists go into `storyboard/film/` too, never into `vendor/`.
+- Not tested yet on a full episode (19 Nov 2026): only the render path was tested, with a small starter scene. The
+  82 styles added on 8 Dec 2026 use the same page contract and render path; none has been made into an episode yet.

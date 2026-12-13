@@ -116,7 +116,7 @@ function toggleTheme() { var h = document.documentElement, t = h.getAttribute("d
         "<label>Instagram handle<input type=\"text\" name=\"handle\" maxlength=\"40\" placeholder=\"@yourchannel\"></label>" +
         "<label>Language of the videos<select name=\"language\" id=\"lang-select\">" + LANGS.map((l) => "<option" + (l === "English" ? " selected" : "") + ">" + esc(l) + "</option>").join("") + "<option value=\"__other\">Another language…</option></select></label>" +
         "<label id=\"lang-other\" hidden>Which language?<input type=\"text\" name=\"language_other\" maxlength=\"30\"></label>" +
-        "<label class=\"wide\">What it is about, in a few words<input type=\"text\" name=\"niche\" maxlength=\"120\" placeholder=\"Purana and temple-legend stories\"></label>" +
+        "<label class=\"wide\">What it is about, in a few words<input type=\"text\" name=\"niche\" maxlength=\"120\" placeholder=\"e.g. short history stories, personal finance tips\"></label>" +
       "</div>" +
       "<div class=\"btn-row\"><button class=\"btn btn-gold\" type=\"submit\">Create channel</button><button class=\"btn btn-ghost\" type=\"button\" id=\"cancel\">Cancel</button></div>" +
       "<p class=\"err\" id=\"form-err\" role=\"alert\"></p></form>";

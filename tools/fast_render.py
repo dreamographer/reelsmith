@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 
-from _paths import CHANNEL as TOP, brand, chrome, exe
+from _paths import CHANNEL as TOP, brand, channel_info, chrome, exe, own
 
 EP = sys.argv[1]
 ROOT = TOP / EP
@@ -27,7 +27,11 @@ CHROME = chrome()
 W, H, CAP_Y, CAP_H = 1080, 1920, 1380, 420
 IST = dt.datetime.now().astimezone().tzinfo   # this computer's time zone
 CAPCFG = (json.loads((TOP / "settings.json").read_text()).get("captions") or {}) if (TOP / "settings.json").exists() else {}
-FONT = brand("fonts/" + CAPCFG.get("font", "NotoSansMalayalam.ttf")).as_uri()
+INFO = channel_info()
+# default caption font by the channel's language (settings.json captions.font wins); was Malayalam for every channel
+DEFAULT_FONT = {"Malayalam": "NotoSansMalayalam.ttf"}.get(INFO.get("language", ""), "Montserrat.ttf")
+FONT = brand("fonts/" + CAPCFG.get("font", DEFAULT_FONT)).as_uri()
+ACCENT = CAPCFG.get("accent", "#f6c45a")      # highlight + dialogue colour (settings.json captions.accent)
 FONT_WEIGHT = CAPCFG.get("weight", 600)
 FONT_SIZE = CAPCFG.get("size", 52)
 HIGHLIGHT = CAPCFG.get("highlight", True)  # the spoken word lights up in gold, word by word (founder, 17 Nov 2026)
@@ -52,7 +56,7 @@ html,body {{ margin:0; background:transparent; width:{W}px; height:{CAP_H}px; ov
 .cg {{ position:absolute; left:70px; width:940px; top:40px; text-align:center; line-height:1.45; font-family:'NSM';
   font-weight:600; font-size:52px; color:#fff8ec;
   text-shadow:0 2px 3px rgba(0,0,0,.85), 0 0 22px rgba(0,0,0,.65), 0 0 46px rgba(0,0,0,.4); }}
-.cw {{ display:inline-block; margin:0 6px; }} .q {{ color:#f6c45a; }}"""
+.cw {{ display:inline-block; margin:0 6px; }} .q {{ color:{ACCENT}; }}"""
 
 tmp = pathlib.Path(tempfile.mkdtemp(prefix="fastrender-"))
 
@@ -96,16 +100,16 @@ try:
              f".cell{{position:absolute;width:{W}px;height:{CAP_H}px}}"
              f".cg{{position:absolute;left:60px;width:960px;top:40px;text-align:center;line-height:1.5;font-family:'NSM';"
              f"font-weight:{FONT_WEIGHT};font-size:{FONT_SIZE}px;color:#fff8ec;text-shadow:0 2px 3px rgba(0,0,0,.85),0 0 22px rgba(0,0,0,.65),0 0 46px rgba(0,0,0,.4)}}"
-             f".cw{{display:inline-block;margin:0 4px;padding:0 8px;border-radius:12px}}.q{{color:#f6c45a}}"
-             f".on{{color:#1b1206;background:#f6c45a;text-shadow:none}}"
+             f".cw{{display:inline-block;margin:0 4px;padding:0 8px;border-radius:12px}}.q{{color:{ACCENT}}}"
+             f".on{{color:#1b1206;background:{ACCENT};text-shadow:none}}"
              f".shade{{position:absolute;left:0;top:0;width:{W}px;height:760px;"
              f"background:linear-gradient(to bottom,rgba(0,0,0,0),rgba(0,0,0,.42) 55%,rgba(0,0,0,.6))}}"
              f".ec{{position:absolute;left:0;top:760px;width:{W}px;height:{H}px;background:rgba(10,6,2,.62)}}"
              f".w{{position:absolute;left:0;right:0;top:760px;text-align:center;color:#fff8ec}}"
-             f".ml{{font-family:'NSM';font-weight:700;font-size:88px;color:#f6c45a;text-shadow:0 4px 20px rgba(0,0,0,.6)}}"
+             f".ml{{font-family:'NSM';font-weight:700;font-size:88px;color:{ACCENT};text-shadow:0 4px 20px rgba(0,0,0,.6)}}"
              f".f{{font-family:'BB';font-size:64px;letter-spacing:.04em;margin-top:26px}}"
-             f".h{{display:inline-block;margin-top:22px;padding:14px 34px;border:3px solid #f6c45a;border-radius:60px;"
-             f"font-family:'BB';font-size:56px;color:#f6c45a}}</style>")
+             f".h{{display:inline-block;margin-top:22px;padding:14px 34px;border:3px solid {ACCENT};border-radius:60px;"
+             f"font-family:'BB';font-size:56px;color:{ACCENT}}}</style>")
     # caption cells in batches of 64 (8 x 8): small sheets keep memory low on an 8 GB Mac
     BATCH = 64
     for b0 in range(0, len(keys), BATCH):
@@ -120,8 +124,15 @@ try:
             sheet.crop((x, y, x + W, y + CAP_H)).save(tmp / f"cap{gi:03d}-{'x' if k is None else k}.png")
         sheet.close()
     # shade + end card on one small page
-    endcard = ('<div class="ec"><div class="w"><div class="ml">ഹിന്ദു പുരാണം</div><div class="f">FOLLOW FOR MORE STORIES</div>'
-               '<div class="h">@HINDHU.PURANAM</div></div></div>') if credit else ""
+    # end card text: the channel's own (brand/endcard.json, else its name and handle); never another channel's
+    ec = {"title": INFO.get("name", ""), "line": "FOLLOW FOR MORE", "handle": INFO.get("handle", "")}
+    try:
+        ec.update(json.loads(own("endcard.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass
+    esc = lambda t: html.escape(str(t or ""))  # noqa: E731
+    endcard = (f'<div class="ec"><div class="w"><div class="ml">{esc(ec["title"])}</div><div class="f">{esc(ec["line"])}</div>'
+               f'<div class="h">{esc(str(ec["handle"]).upper())}</div></div></div>') if credit else ""
     chrome_shot(style + '<div class="shade"></div>' + endcard, tmp / "sheet.png", W, 760 + (H if credit else 0))
     sheet = Image.open(tmp / "sheet.png").convert("RGBA")
     sheet.crop((0, 0, W, 760)).save(tmp / "shade.png")

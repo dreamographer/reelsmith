@@ -312,6 +312,7 @@ def publish(ep):
     now = dt.datetime.now(IST).isoformat(timespec="seconds")
     st = load(ep)
     st["posted_at"], st["ig_url"] = now, permalink
+    st["ig_media_id"] = mid                       # tools/ig_comments.py reads the reel's comments by this id
     if ai:
         st["ai_label"] = "set via API"
     if trial != "off":

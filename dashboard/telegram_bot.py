@@ -146,6 +146,38 @@ class TelegramBot:
                    [{"text": "✏️ Changes", "callback_data": f"ch:script:{ep}"}]])
         return True
 
+    def _send_preview(self, ep, video_path, caption):
+        """A 720p preview of the final (bots may upload up to 50 MB), then the post caption as text."""
+        cid = self.state.get("chat_id")
+        prev = os.path.join(self.data, f"tg-preview-{ep}.mp4")
+        subprocess.run([shutil.which("ffmpeg") or "ffmpeg", "-y", "-loglevel", "error", "-i", video_path, "-vf", "scale=720:-2",
+                        "-c:v", "libx264", "-preset", "veryfast", "-b:v", "2500k", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                        "-b:a", "128k", "-movflags", "+faststart", prev], timeout=900)
+        self.call("sendVideo", {"chat_id": cid, "caption": caption[:1000], "supports_streaming": "true"},
+                  files={"video": (f"{ep}.mp4", open(prev, "rb").read(), "video/mp4")}, timeout=600)
+        try:
+            os.remove(prev)
+        except OSError:
+            pass
+        cp = os.path.join(self.root, ep, "caption.txt")
+        if os.path.isfile(cp):
+            self.send("Caption:\n\n" + open(cp, encoding="utf-8").read())
+
+    def post_reminder(self, ep, video_path, when):
+        """Full automation: today's post, 5 h before it goes out. No answer = posted at `when` as a normal reel."""
+        if not self.state.get("chat_id") or not os.path.isfile(video_path):
+            return False
+        title = self.hooks["title"](ep)
+        self._send_preview(ep, video_path, f"⏰ Today's post: {title}")
+        self.send(f"“{title}” posts at {when} as a normal reel unless you choose now. Approving posts it right away. "
+                  "Declining drops it, and the next ready video gets its own window if it can still post by the end of the day.",
+                  [[{"text": "✅ Post now (normal reel)", "callback_data": f"ap:video:{ep}"}],
+                   [{"text": "🧪 Post now as trial, I share it later", "callback_data": f"at:video:{ep}"}],
+                   [{"text": "🧪 Post now as trial, auto-share if it does well", "callback_data": f"aa:video:{ep}"}],
+                   [{"text": "✏️ Changes", "callback_data": f"ch:video:{ep}"}],
+                   [{"text": "❌ Don't post this one", "callback_data": f"dn:video:{ep}"}]])
+        return True
+
     def video_ready(self, ep, video_path):
         cid = self.state.get("chat_id")
         if not cid or not os.path.isfile(video_path):
@@ -168,11 +200,13 @@ class TelegramBot:
             pass
         if cap:
             self.send("Caption:\n\n" + cap)
-        self.send(f"Approve “{title}”? Approving publishes it to Instagram right away. Choose how. "
+        self.send(f"Approve “{title}”? Approve & post publishes it to Instagram right away; Approve only keeps it "
+                  "ready to post later from the dashboard's Publish tab. "
                   "A trial reel is shown only to people who do not follow you, and this cannot be changed after posting.",
-                  [[{"text": "✅ Approve & publish (normal reel)", "callback_data": f"ap:video:{ep}"}],
-                   [{"text": "🧪 Publish as trial, I share it later", "callback_data": f"at:video:{ep}"}],
-                   [{"text": "🧪 Publish as trial, auto-share if it does well", "callback_data": f"aa:video:{ep}"}],
+                  [[{"text": "✅ Approve & post (normal reel)", "callback_data": f"ap:video:{ep}"}],
+                   [{"text": "🧪 Approve & post as trial, I share it later", "callback_data": f"at:video:{ep}"}],
+                   [{"text": "🧪 Approve & post as trial, auto-share if it does well", "callback_data": f"aa:video:{ep}"}],
+                   [{"text": "👍 Approve only, post later", "callback_data": f"ao:video:{ep}"}],
                    [{"text": "✏️ Changes", "callback_data": f"ch:video:{ep}"}]])
         return True
 
@@ -201,12 +235,24 @@ class TelegramBot:
                 self.call("answerCallbackQuery", {"callback_query_id": cb["id"]})
             except Exception:
                 pass
-            m = re.fullmatch(r"(ap|at|aa|ch):(script|video):(e\d{3}-[a-z0-9-]+)", data)
-            if not m or (m.group(1) in ("at", "aa") and m.group(2) != "video"):
+            m = re.fullmatch(r"(ap|at|aa|ao|ch|dn):(script|video):(e\d{3}-[a-z0-9-]+)", data)
+            if not m or (m.group(1) in ("at", "aa", "ao", "dn") and m.group(2) != "video"):
                 return
             kind, gate, ep = m.groups()
             label = "storyboard" if gate == "script" else "video"
-            if kind in ("ap", "at", "aa"):
+            if kind == "dn":
+                try:
+                    self.hooks["decline"](ep)
+                    self.send(f"❌ Not posting “{self.hooks['title'](ep)}”. The next ready video comes next.")
+                except Exception as e:
+                    self.send(f"Could not decline: {e}")
+            elif kind == "ao":
+                try:
+                    self.hooks["approve"](ep, gate, None, False)
+                    self.send(f"👍 Video approved: {self.hooks['title'](ep)}. Not posted: it waits on the dashboard's Publish tab.")
+                except Exception as e:
+                    self.send(f"Could not approve: {e}")
+            elif kind in ("ap", "at", "aa"):
                 trial = {"ap": "off", "at": "manual", "aa": "auto"}[kind] if gate == "video" else None
                 how = {"off": "Publishing now as a normal reel.", "manual": "Publishing now as a trial reel. Share it with everyone later in the Instagram app.",
                        "auto": "Publishing now as a trial reel. Instagram shares it with everyone if it does well.", None: ""}[trial]

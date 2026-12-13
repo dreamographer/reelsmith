@@ -1,4 +1,5 @@
-"""Storybook build for any purana episode (shared; was e012's build): AI motion clips timed to the narration + soft story captions + tanpura bed.
+"""Story build for any channel's episode: motion clips timed to the narration + soft story captions + the episode's music bed
+(chosen from the channel's own library or found on the web by tools/music.py auto; never another channel's).
 
 usage: python tools/build_story.py eNNN-slug
 inputs : assets/clips/cNN.mp4 (one per scene, storyboard/scenes.json order), assets/audio/vo.mp3, data/words.json,
@@ -16,16 +17,29 @@ import shutil
 import subprocess
 import sys
 
-from _paths import CHANNEL, brand, exe
+from _paths import CHANNEL, brand, channel_info, exe, own
 
 ROOT = CHANNEL / sys.argv[1]
+# caption font: the channel's (settings.json captions.font), else by its language; it was Malayalam for every channel
+_CAP = (json.loads((CHANNEL / "settings.json").read_text()).get("captions") or {}) if (CHANNEL / "settings.json").exists() else {}
+CAP_FONT = _CAP.get("font") or {"Malayalam": "NotoSansMalayalam.ttf"}.get(channel_info().get("language", ""), "Montserrat.ttf")
+CAP_ACCENT = _CAP.get("accent", "#f6c45a")
 SCENES = json.loads((ROOT / "storyboard/scenes.json").read_text())
 W, H, FPS, XF = 1080, 1920, 30, 0.5
 words = json.loads((ROOT / "data/words.json").read_text())
-lines = [re.sub(r"\s+", " ", re.sub(r"\[[^\]]*\]", "", l)).strip() for l in (ROOT / "vo.txt").read_text().splitlines() if l.strip()]
+# the spoken text of each line: no [audio tags], no "@NAME:" speaker tag (it is not spoken, and counting it as a word
+# pushed every later scene cut one word late per character line)
+lines = [re.sub(r"\s+", " ", re.sub(r"\[[^\]]*\]", "", re.sub(r"^\s*@[A-Za-z0-9_ -]+:", "", l))).strip()
+         for l in (ROOT / "vo.txt").read_text().splitlines() if l.strip()]
+
+
+def spoken_words(line):
+    """Words the voice timings hold for a line: tokens with a letter or digit (a lone dash or dot is not timed)."""
+    return sum(1 for t in line.split() if re.search(r"\w", t))
 vo_end = words[-1]["end"]
-# global "follow" end credit (brand/endcredit), unless topic.json says "end_credit": false or the reel has a cta.txt
-CREDIT = brand("endcredit/assets/audio/vo.mp3")   # a channel may record its own "follow" line; none = no credit
+# the channel's own "follow" end credit (channels/<slug>/brand/endcredit), unless topic.json says "end_credit": false
+# or the reel has a cta.txt. A channel without one gets no credit (never another channel's)
+CREDIT = own("endcredit/assets/audio/vo.mp3")
 TOPIC = json.loads((ROOT / "topic.json").read_text()) if (ROOT / "topic.json").exists() else {}
 use_credit = CREDIT.exists() and TOPIC.get("end_credit", True) and not (ROOT / "cta.txt").exists()
 if use_credit:
@@ -44,7 +58,9 @@ if len(lines) != len(SCENES):
 starts, k = [], 0
 for ln in lines:
     starts.append(max(0.0, words[k]["start"] - 0.25) if k < len(words) else vo_end)
-    k += len(ln.split())
+    k += spoken_words(ln)
+if k != len(words):
+    print(f"WARNING: vo.txt has {k} spoken words but the recording has {len(words)}: scene cuts may be off (record again)")
 starts[0] = 0.0
 bounds = [(starts[i], starts[i + 1] if i + 1 < len(starts) else END) for i in range(len(starts))]
 
@@ -52,6 +68,11 @@ bounds = [(starts[i], starts[i + 1] if i + 1 < len(starts) else END) for i in ra
 BG = ROOT / "assets/bg.mp4"
 clips_mtime = max(p.stat().st_mtime for p in (ROOT / "assets/clips").glob("c*.mp4"))
 REBUILD_BG = not BG.exists() or BG.stat().st_mtime < clips_mtime or (ROOT / "vo.txt").stat().st_mtime > BG.stat().st_mtime
+try:  # the cuts moved since bg.mp4 was made (or it predates data/timeline.json): make it again
+    _old = [s["start"] for s in json.loads((ROOT / "data/timeline.json").read_text())["scenes"]] + [json.loads((ROOT / "data/timeline.json").read_text())["end"]]
+    REBUILD_BG = REBUILD_BG or any(abs(x - y) > 0.01 for x, y in zip(_old, [a for a, _ in bounds] + [END])) or len(_old) != len(bounds) + 1
+except (OSError, ValueError, KeyError):
+    REBUILD_BG = True
 seg_dir = ROOT / "assets/segs"
 seg_dir.mkdir(parents=True, exist_ok=True)
 segs = []
@@ -90,11 +111,19 @@ for i, sc in enumerate(SCENES):
             fx.append((f, t0, min(float(e.get("dur", 3)), END - t0), float(e.get("gain", 0.4)) * SFX_GAIN))
 fx = [x for x in fx if x[2] > 0.2]
 MUSIC = ROOT / "assets/sfx/music.mp3"
-if not MUSIC.exists():  # shared default bed: soft tanpura drone, CC0 (brand/music/tanpura.json)
-    MUSIC = brand("music/tanpura.mp3")
-    if not (ROOT / "data/music.json").exists():
-        (ROOT / "data/music.json").write_text(brand("music/tanpura.json").read_text())
-cmd = [exe("ffmpeg"), "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", str(MUSIC),
+if not MUSIC.exists():  # no bed chosen yet: pick one from THIS channel's library, or find one on the web (tools/music.py)
+    subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("music.py")), "auto", str(ROOT)])
+if MUSIC.exists():
+    music_in = ["-stream_loop", "-1", "-i", str(MUSIC)]
+    try:  # this episode's level for its bed (data/music.json "gain", from the library or check_mix's suggested factor)
+        MUSIC_GAIN *= float(json.loads((ROOT / "data/music.json").read_text()).get("gain") or 1)
+    except (OSError, ValueError, TypeError):
+        pass
+else:  # never another channel's music: build without a bed and say so
+    print("WARNING: no music bed for this episode (see above); the reel is built with no music")
+    (ROOT / "data/music.json").unlink(missing_ok=True)
+    music_in = ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
+cmd = [exe("ffmpeg"), "-y", "-loglevel", "error", *music_in,
        "-i", str(ROOT / "assets/audio/vo.mp3"), "-i", str(CREDIT if use_credit else ROOT / "assets/audio/vo.mp3")]
 for f, *_ in fx:
     cmd += ["-i", str(f)]
@@ -137,13 +166,13 @@ for gi, g in enumerate(groups):
     rows.append(f'    <div id="cg-{gi}" class="cg clip" data-start="{g0:.3f}" data-duration="{g1 - g0:.3f}" data-track-index="{gi % 2}">{" ".join(spans)}</div>')
 cap_html = f'''<template>
   <style>
-    @font-face {{ font-family:'Noto Sans Malayalam'; src:url('assets/fonts/NotoSansMalayalam.ttf') format('truetype'); font-weight:100 900; }}
+    @font-face {{ font-family:'Noto Sans Malayalam'; src:url('assets/fonts/{CAP_FONT}') format('truetype'); font-weight:100 900; }}
     #root {{ position:absolute; inset:0; }}
     .cg {{ position:absolute; left:70px; width:940px; top:1420px; text-align:center; line-height:1.45;
       font-family:'Noto Sans Malayalam'; font-weight:600; font-size:52px; color:#fff8ec;
       text-shadow:0 2px 3px rgba(0,0,0,.85), 0 0 22px rgba(0,0,0,.65), 0 0 46px rgba(0,0,0,.4); }}
     .cw {{ display:inline-block; margin:0 6px; }}
-    .q {{ color:#f6c45a; }}
+    .q {{ color:{CAP_ACCENT}; }}
   </style>
   <div id="root" data-composition-id="captions" data-width="{W}" data-height="{H}">
 {chr(10).join(rows)}
@@ -192,15 +221,26 @@ index_html = f'''<!doctype html>
 (ROOT / "compositions").mkdir(exist_ok=True)
 (ROOT / "compositions/captions.html").write_text(cap_html)
 (ROOT / "index.html").write_text(index_html)
-font = ROOT / "assets/fonts/NotoSansMalayalam.ttf"
+font = ROOT / "assets/fonts" / CAP_FONT
 if not font.exists():
     font.parent.mkdir(parents=True, exist_ok=True)
-    font.write_bytes(brand("fonts/NotoSansMalayalam.ttf").read_bytes())
-for f in ("hyperframes.json", "package.json"):
+    font.write_bytes(brand("fonts/" + CAP_FONT).read_bytes())
+HF_CONFIG = {"$schema": "https://hyperframes.heygen.com/schema/hyperframes.json",
+             "registry": "https://raw.githubusercontent.com/heygen-com/hyperframes/main/registry",
+             "paths": {"blocks": "compositions", "components": "compositions/components", "assets": "assets"},
+             "media": {"autoProxy": True}}
+HF = "npx --yes hyperframes@0.9.12"
+PKG = {"name": ROOT.name, "private": True, "type": "module",
+       "scripts": {"dev": f"{HF} preview"} | {k: f"{HF} {k}" for k in ("check", "render", "publish")},
+       "devDependencies": {"puppeteer-core": "^24.43.1"}}
+for f, d in (("hyperframes.json", HF_CONFIG), ("package.json", PKG)):
     if not (ROOT / f).exists():
-        t = (ROOT.parent / "e012-why-ayyappa-rides-a-tiger" / f).read_text().replace("e012-why-ayyappa-rides-a-tiger", ROOT.name)
-        (ROOT / f).write_text(t)
+        (ROOT / f).write_text(json.dumps(d, indent=2) + "\n")
 if not (ROOT / "meta.json").exists():
     (ROOT / "meta.json").write_text(json.dumps({"id": ROOT.name, "name": ROOT.name}))
+(ROOT / "data/timeline.json").write_text(json.dumps(  # what tools/check_sync.py holds the render to
+    {"end": END, "vo_end": vo_end, "fps": FPS, "xfade": XF,
+     "scenes": [{"n": i + 1, "start": round(a, 3), "end": round(b, 3), "line": lines[i]} for i, (a, b) in enumerate(bounds)]},
+    ensure_ascii=False, indent=1))
 print(f"built: {len(bounds)} scenes · {len(groups)} caption groups · {END} s")
 print("scene starts:", ", ".join(f"{a:.1f}" for a, _ in bounds))

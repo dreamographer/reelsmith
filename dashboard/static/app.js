@@ -42,7 +42,7 @@
   const SCORE_LABEL = { story: "Story", lesser_known: "Lesser known", calendar: "Calendar", wow: "Wow", visual: "Visual", facts: "Facts", malayali: "Malayali", evergreen: "Evergreen", reach: "IG reach", hook: "Hook", fresh: "Fresh" };
   const PILLAR_LABEL = { itihasa: "Itihasa (Mahabharata · Ramayana)", purana: "Purana", gita: "Bhagavad Gita", aithihyam: "Aithihyam (Kerala legends)", temple: "Temple legend", festival: "Festival story", fact: "Do you know", animal: "Animals & birds", culture: "Culture", history: "History", paradox: "Paradoxes & puzzles", mystery: "Unsolved mysteries", people: "People", today: "Today / trending" };
   const FORMAT_LABEL = { short: "Short · 20–35 s", story: "Story · up to 60 s", purana: "Purana story · up to ~100 s" };
-  const PICK_PROMPT = "Research this purana story and write the storyteller script per brand/STORYTELLING-ML.md (read it first; rule zero: write directly in native Malayalam, never translate from English; match the approved reference brand/examples/e013-malikappuram-vo.txt), one vo.txt line per scene, plus storyboard/scenes.json (n, vo, en, motion, prompt, sfx) and storyboard/characters.txt, following the purana format in CLAUDE.md. Then run tools/storyboard.py to make the frames and stop for my storyboard approval.";
+  const PICK_PROMPT = "Research this topic and write the narration exactly as this channel's CHANNEL.md says (read it first, then its own brand/STORYTELLING.md and reference script if it names one; write natively in the channel's language, never translated from English), one vo.txt line per scene, plus storyboard/scenes.json (n, vo, en, motion, prompt, sfx), storyboard/characters.txt and storyboard/music.json (docs/PRODUCTION.md, Background music), following CLAUDE.md. Then run `python reel.py storyboard <episode>` to make the frames and stop for my storyboard approval.";
   const SCORE_PROMPT = "Find topics for this channel, the way docs/TOPICS.md says. Read CHANNEL.md first (what a good topic is here, where topics come from, what never to cover). topics/candidates.json was just refreshed from this channel's own source list (topics/sources.json); it can be empty, and its \"note\" and \"errors\" say why. If there is no sources.json, or it does not fit what this channel is about, write one that does (docs/TOPICS.md, \"Source list\") and run `python reel.py scout` once. Use only candidates that fit this channel, add your own research from the sources CHANNEL.md names, and write the scored topics into topics/shortlist.json, keeping every item that is already there. Reply with the top three, one line each.";
 
   // ---------- state ----------
@@ -309,8 +309,8 @@
     return "<span class=\"chip " + cls + "\">" + esc(REVIEW_LABEL[st] || st) + "</span>";
   }
   function jobChip(st) {
-    const cls = st === "done" ? "green" : st === "failed" ? "red" : "gold";
-    const label = st === "done" ? "Done" : st === "failed" ? "Failed" : "Running";
+    const cls = st === "done" ? "green" : st === "failed" ? "red" : st === "stopped" ? "" : "gold";
+    const label = st === "done" ? "Done" : st === "failed" ? "Failed" : st === "stopped" ? "Stopped" : "Running";
     return "<span class=\"chip " + cls + "\">" + label + "</span>";
   }
   function setMain(html) { $("#main").innerHTML = html; }
@@ -591,8 +591,10 @@
   async function renderTopics() {
     const data = await GET("/api/topics");
     const items = (data && data.items) || [];
-    let rs = null, cfg = null, sty = null;
+    let rs = null, cfg = null, sty = null, au = null;
     try { rs = await GET("/api/runner/status"); } catch (e) { /* older server */ }
+    try { au = await GET("/api/automation"); } catch (e) { /* older server */ }
+    const auto = !!(au && au.config && au.config.enabled);
     try { cfg = await GET("/api/settings"); sty = state.styles || (state.styles = await GET("/api/styles")); } catch (e) { /* older server */ }
     const by = (st) => items.filter((t) => (t.status || "new") === st);
     const queue = by("queued").sort((a, b) => (a.queue_rank || 99) - (b.queue_rank || 99));
@@ -611,21 +613,25 @@
     if (rs) {
       const pub = (cfg && cfg.publish) || {};
       const styleName = rs.style && rs.style !== "ask" ? ((sty && (sty.styles || []).find((s) => s.id === rs.style)) || {}).label || rs.style : null;
-      const when = rs.enabled
+      const when = auto ? autoWhen(au)
+        : rs.enabled
         ? "Every day at <b>" + esc(rs.time) + "</b> the top topic is made" + (styleName ? " in <b>" + esc(styleName) + "</b>." : ", after you choose its art style.")
         : "The daily runner is <b>off</b>. Topics are made only when you start one.";
       html += "<section class=\"panel upnext\"><div class=\"box-head\"><h2>Up next <span class=\"muted\">" + queue.length + "</span></h2>" +
-        "<span id=\"run-now-wrap\"><button class=\"btn btn-small" + (queue.length ? " btn-gold" : "") + "\" type=\"button\" id=\"run-now\"" + (queue.length ? "" : " disabled") + ">Start the next one now</button></span></div>" +
+        (auto ? "<span class=\"chip\">🤖 Full automation on</span></div>" :
+        "<span id=\"run-now-wrap\"><button class=\"btn btn-small" + (queue.length ? " btn-gold" : "") + "\" type=\"button\" id=\"run-now\"" + (queue.length ? "" : " disabled") + ">Start the next one now</button></span></div>") +
         (queue.length ? "<ol class=\"q-list\">" + queue.map((t, i) =>
           "<li class=\"q-row\"><span class=\"q-n\">" + (i + 1) + "</span><span class=\"q-title\"><b>" + esc(t.title) + "</b>" + topicDue(t) + "</span>" +
           "<span class=\"q-act\"><button class=\"round-btn\" type=\"button\" data-queue=\"up:" + esc(t.id) + "\" aria-label=\"Move up\" title=\"Move up\"" + (i === 0 ? " disabled" : "") + ">↑</button>" +
           "<button class=\"round-btn\" type=\"button\" data-queue=\"down:" + esc(t.id) + "\" aria-label=\"Move down\" title=\"Move down\"" + (i === queue.length - 1 ? " disabled" : "") + ">↓</button>" +
           "<button class=\"btn btn-small btn-ghost\" type=\"button\" data-queue=\"remove:" + esc(t.id) + "\">Remove</button></span></li>").join("") + "</ol>"
           : "<p class=\"muted\" style=\"margin:4px 0 0\">Nothing is queued. Press <b>Add to queue</b> on a topic below.</p>") +
+        (auto ? "<p class=\"small\" style=\"margin:10px 0 0\">" + when + "</p></section>" :
         "<details class=\"sched\"" + (state.schedOpen ? " open" : "") + " id=\"sched\"><summary><span>" + when +
           " <span class=\"muted\">Posting: " + (pub.enabled ? "one approved reel a day at " + esc(pub.time || "20:30") : "by hand") + ".</span></span><span class=\"btn btn-small btn-ghost\">Change schedule</span></summary>" +
-          (cfg && sty ? scheduleFormHtml(rs, cfg, sty) : "") + "</details></section>";
+          (cfg && sty ? scheduleFormHtml(rs, cfg, sty) : "") + "</details></section>");
     }
+    if (au && sty) html += automationHtml(au, sty);
 
     // 2. Every idea, compact; a row opens for the story, the timing and the scores
     if (!items.length) {
@@ -669,6 +675,7 @@
         toast("Schedule saved.", "ok"); renderTopics();
       } catch (e) { toast(e.message); sf.disabled = false; }
     };
+    bindAutomation(au);
     const rn = $("#run-now");
     if (rn) rn.onclick = (ev) => confirmInline(ev.currentTarget, "Start the top queued topic now?", async () => {
       try { const r = await POST("/api/runner/run", {}); toast(r.started ? "Started. Choose its art style when it asks." : "Nothing started (see the runner log).", "ok"); renderTopics(); }
@@ -689,6 +696,100 @@
         "<label>Post as<select id=\"pub-trial\">" + [["off", "Normal reel"], ["manual", "Trial reel, I share it later"], ["auto", "Trial reel, shared if it does well"]].map(([v, l]) => "<option value=\"" + v + "\"" + ((pub.trial || "off") === v ? " selected" : "") + ">" + l + "</option>").join("") + "</select></label>" +
       "</div><div class=\"btn-row\"><button class=\"btn btn-small btn-gold\" type=\"button\" id=\"sched-save\">Save schedule</button>" +
       "<span class=\"muted small\">Times use this computer's clock, and the app must be running then.</span></div>";
+  }
+  // Full automation (owner, 8 Dec 2026): the queue is the only human step. Server side: "Full automation" in server.py.
+  function autoWhen(au) {
+    const c = au.config, m = au.makes || [];
+    const p = au.post || {};
+    const hm = (iso) => iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+    const post = p.outcome === "posted" ? "Today's post is out." : p.outcome ? "No post today (" + esc(p.why || p.outcome) + ")."
+      : p.ep ? "Today's post goes out at <b>" + hm(p.post_at) + "</b> unless you answer the Telegram reminder."
+      : p.post_at ? "Today's post: reminder at <b>" + hm(p.remind_at) + "</b>, posts at <b>" + hm(p.post_at) + "</b>." : "";
+    return "Full automation makes " + m.length + " videos a day at <b>" + m.map((x) => esc(x.at)).join(", ") + "</b> from the top of this queue, " +
+      "in a random style from your pool, and posts one a day between " + esc(c.post_from) + " and " + esc(c.post_to) + ". " + post;
+  }
+  function automationHtml(au, sty) {
+    const c = au.config, on = !!c.enabled;
+    const pool = new Set(state.autoPool || c.styles || []);
+    const all = (sty.styles || []).filter((x) => (x.available && !x.channel_hidden) || pool.has(x.id));
+    const groups = [];
+    all.forEach((x) => {
+      const g = x.frames === "film" ? (x.category || "Film styles") : "Reelsmith styles";
+      let gr = groups.find((y) => y[0] === g);
+      if (!gr) groups.push(gr = [g, []]);
+      gr[1].push(x);
+    });
+    const lab = (id) => (all.find((x) => x.id === id) || {}).label || id;
+    const list = (arr, f) => arr.length ? "<ul class=\"auto-list\">" + arr.map(f).join("") + "</ul>" : "<p class=\"muted small\">None.</p>";
+    const status = !on ? "" :
+      "<div class=\"auto-grid\">" +
+        "<div><h3>Today</h3><ul class=\"auto-list\">" + (au.makes || []).map((m) => "<li>" + esc(m.at) + " · " +
+          (m.done ? (m.done.ep ? "<a href=\"" + epLink(m.done.ep) + "\">" + esc(m.done.ep) + "</a> <span class=\"muted\">" + esc(m.done.note || "") + "</span>" : "<span class=\"muted\">" + esc(m.done.note || "") + "</span>") : "<span class=\"muted\">waiting</span>") + "</li>").join("") + "</ul></div>" +
+        "<div><h3>Being made <span class=\"muted\">" + au.making.length + "</span></h3>" + list(au.making, (x) => "<li><a href=\"" + epLink(x.id) + "\">" + esc(x.title) + "</a> <span class=\"muted\">" + esc(lab(x.style)) + " · " + esc(x.stage) + "</span></li>") + "</div>" +
+        "<div><h3>Ready to post <span class=\"muted\">" + au.ready.length + "</span></h3>" +
+          "<p class=\"small " + (au.backlog_full ? "" : "muted") + "\" style=\"margin:0 0 4px\">Backlog " + au.waiting + " / " + esc(c.max_waiting) +
+          (au.backlog_full ? ": full, making is paused until a post frees a place." : " (made and being made).") + "</p>" + list(au.ready, (x, i) => "<li><a href=\"" + epLink(x.id) + "\">" + esc(x.title) + "</a> <span class=\"muted\">" + esc(lab(x.style)) + "</span></li>") + "</div>" +
+        (au.failed.length ? "<div><h3>Stopped <span class=\"muted\">" + au.failed.length + "</span></h3>" + list(au.failed, (x) => "<li><a href=\"" + epLink(x.id) + "\">" + esc(x.title) + "</a> <span class=\"muted\">" + esc(x.why || "") + "</span> <button class=\"btn btn-small btn-ghost\" type=\"button\" data-auto-resume=\"" + esc(x.id) + "\">Resume</button></li>") + "</div>" : "") +
+      "</div>" +
+      (!au.telegram ? "<p class=\"small\">⚠️ Telegram is not linked, so videos post at their time without a reminder. Link it on the Setup page.</p>" : "") +
+      (au.queued_topics < 3 ? "<p class=\"small\">⚠️ Only " + au.queued_topics + " topic" + (au.queued_topics === 1 ? "" : "s") + " in the queue: each make takes one, three a day.</p>" : "") +
+      (au.log.length ? "<details><summary class=\"small\">Automation log</summary><pre class=\"auto-log\">" + esc(au.log.join("\n")) + "</pre></details>" : "");
+    return "<section class=\"panel" + (on ? " auto-on" : "") + "\" id=\"auto\"><div class=\"box-head\"><h2>🤖 Full automation</h2>" +
+        "<label class=\"sched-check\"><input type=\"checkbox\" id=\"auto-on\"" + (on ? " checked" : "") + "> " + (on ? "On" : "Off") + "</label></div>" +
+      "<p class=\"small\">" + (on ? "" : "When on, your only job is the topic queue. ") +
+        "Every day " + esc(c.makes_per_day) + " videos are made, " + esc(c.every_hours) + " hours apart, each in a random style from the pool below, with no storyboard or video approval. " +
+        "Making pauses while " + esc(c.max_waiting) + " videos are waiting to post, and starts again as soon as a post frees a place. " +
+        "One is posted a day at a random time between " + esc(c.post_from) + " and " + esc(c.post_to) + ": " + esc(c.window_hours) + " hours before, Telegram sends it to you to post now, change or drop; " +
+        "with no answer it posts as a normal reel. The daily runner and the daily posting job stay off while this is on. " +
+        "<b>It spends credits on every video it makes</b> (voice always; images and clips in the Moda styles: see each style's cost).</p>" +
+      status +
+      "<details class=\"auto-set\"" + (state.autoOpen || !on ? " open" : "") + " id=\"auto-set\"><summary class=\"small\"><b>Settings and style pool</b> <span class=\"muted\">(" + pool.size + " style" + (pool.size === 1 ? "" : "s") + ")</span></summary>" +
+        "<div class=\"sched-grid\"><label>First video at<input type=\"time\" id=\"auto-start\" value=\"" + esc(c.start) + "\"></label>" +
+        "<label>Post between<input type=\"time\" id=\"auto-from\" value=\"" + esc(c.post_from) + "\"></label>" +
+        "<label>and<input type=\"time\" id=\"auto-to\" value=\"" + esc(c.post_to) + "\"></label>" +
+        "<label>Keep at most<input type=\"number\" min=\"1\" max=\"30\" id=\"auto-max\" value=\"" + esc(c.max_waiting) + "\"> videos waiting</label></div>" +
+        "<p class=\"small\"><b>Style pool.</b> Each video takes one of these at random. Untick one to stop using it for the videos still to come; videos already started keep theirs.</p>" +
+        "<div class=\"auto-pool\">" + (pool.size ? [...pool].map((id) => "<span class=\"chip\">" + esc(lab(id)) + " <button type=\"button\" class=\"chip-x\" data-auto-drop=\"" + esc(id) + "\" aria-label=\"Remove\">×</button></span>").join("") : "<span class=\"muted small\">No styles chosen yet.</span>") + "</div>" +
+        groups.map(([g, xs]) => "<details class=\"auto-group\"" + (xs.some((x) => pool.has(x.id)) ? " open" : "") + "><summary class=\"small\">" + esc(g) + " <span class=\"muted\">" + xs.filter((x) => pool.has(x.id)).length + "/" + xs.length + "</span></summary><div class=\"auto-checks\">" +
+          xs.map((x) => "<label class=\"small\"><input type=\"checkbox\" data-auto-style=\"" + esc(x.id) + "\"" + (pool.has(x.id) ? " checked" : "") + "> " + esc(x.label) + " <span class=\"muted\">" + esc(x.cost || "") + "</span></label>").join("") + "</div></details>").join("") +
+        "<div class=\"btn-row\"><button class=\"btn btn-small btn-gold\" type=\"button\" id=\"auto-save\">Save automation settings</button>" +
+        (state.autoPool ? "<span class=\"small\">Unsaved style changes.</span>" : "") + "</div></details></section>";
+  }
+  function bindAutomation(au) {
+    if (!au) return;
+    const as = $("#auto-set");
+    if (as) as.ontoggle = () => { state.autoOpen = as.open; };
+    $$("[data-auto-resume]").forEach((b) => { b.onclick = async () => {
+      b.disabled = true;
+      try { await POST("/api/episode/" + encodeURIComponent(b.dataset.autoResume) + "/auto-resume", {}); toast("Resumed: the automation picks it up within a minute.", "ok"); renderTopics(); }
+      catch (e) { toast(e.message); b.disabled = false; }
+    }; });
+    const pool = () => state.autoPool || (au.config.styles || []).slice();
+    $$("[data-auto-style]").forEach((b) => { b.onchange = () => {
+      const p = pool().filter((x) => x !== b.dataset.autoStyle);
+      if (b.checked) p.push(b.dataset.autoStyle);
+      state.autoPool = p; state.autoOpen = true; renderTopics();
+    }; });
+    $$("[data-auto-drop]").forEach((b) => { b.onclick = () => { state.autoPool = pool().filter((x) => x !== b.dataset.autoDrop); state.autoOpen = true; renderTopics(); }; });
+    const save = async (extra, msg) => {
+      const body = Object.assign({ start: $("#auto-start").value, post_from: $("#auto-from").value, post_to: $("#auto-to").value,
+        max_waiting: parseInt($("#auto-max").value, 10) || 7, styles: pool() }, extra || {});
+      await POST("/api/automation", body);
+      state.autoPool = null;
+      toast(msg, "ok"); renderTopics();
+    };
+    const sv = $("#auto-save");
+    if (sv) sv.onclick = async () => { sv.disabled = true; try { await save(null, "Automation settings saved."); } catch (e) { toast(e.message); sv.disabled = false; } };
+    const tg = $("#auto-on");
+    if (tg) tg.onchange = (ev) => {
+      const want = tg.checked;
+      tg.checked = !want;
+      confirmInline(ev.currentTarget, want
+        ? "Switch on full automation? From now on 3 videos a day are made and paid for without asking, and one a day is posted unless you decline it on Telegram."
+        : "Switch off full automation? Videos already made stay; storyboards and videos then wait for your approval again.",
+        async () => { try { await save({ enabled: want }, want ? "Full automation is on." : "Full automation is off."); } catch (e) { toast(e.message); } },
+        { yes: want ? "Switch on" : "Switch off" });
+    };
   }
   function topicHtml(t) {
     const sc = t.scores || {};
@@ -817,7 +918,10 @@
   function runningJob() { return state.episodeJobs.find((j) => (state.jobCache[j.job_id] || j).state === "running"); }
   function runningBanner() {
     const r = runningJob();
-    return r ? "<div class=\"panel\"><span class=\"spinner\" style=\"display:inline-block;vertical-align:middle\"></span> <b>" + esc(JOB_LABEL[r.action] || r.action) + "</b> is running… " + jobBox(r) + "</div>" : "";
+    const d = state.detail;
+    const talk = d && d.chat_running && !r ? "<div class=\"panel style-line\"><span><span class=\"spinner\" style=\"display:inline-block;vertical-align:middle\"></span> <b>Claude is working on this episode…</b></span>" +
+      "<button class=\"btn btn-small btn-ghost\" type=\"button\" data-ep-stop=\"" + esc(d.id) + "\">Stop</button></div>" : "";
+    return talk + (r ? "<div class=\"panel\"><span class=\"spinner\" style=\"display:inline-block;vertical-align:middle\"></span> <b>" + esc(JOB_LABEL[r.action] || r.action) + "</b> is running… " + jobBox(r) + "</div>" : "");
   }
   function bindLogs(el) {
     $$("[data-job-log]", el).forEach((pre) => { const id = pre.dataset.jobLog; if (!(state.jobCache[id] && state.jobCache[id].log_tail != null)) fetchJob(id); });
@@ -854,52 +958,89 @@
     }
     const all = state.styles.styles || [];
     const cur = d.style || null;
-    const list = all.filter((x) => x.available || x.id === cur);
-    const hidden = all.length - list.length;
+    const list = all.filter((x) => (x.available && !x.channel_hidden) || x.id === cur);
+    const hidden = all.filter((x) => !x.available && !x.channel_hidden && x.id !== cur).length;
+    const chHidden = all.filter((x) => x.channel_hidden && x.id !== cur).length;
     if (!list.length) return "";
     const hasFrames = (sb.scenes || []).some((s) => s.image);
     const waiting = d.needs_what === "choose_style";
     const label = (id) => { const it = list.find((x) => x.id === id); return it ? it.label : id; };
-    if (hasFrames && !waiting) {
+    // Change the style after the storyboard exists (owner, 10 Dec 2026): story, narration and voice stay, the pictures
+    // are redrawn; a rejected episode comes back this way too. Server: restyle() in server.py.
+    const rejected = d.stage === "rejected";
+    const posted = !!(d.status || {}).posted_at;
+    const restyling = !posted && (rejected || state.restyle === d.id);
+    if (hasFrames && !waiting && !restyling) {
       const swap = cur === "flat" ? "flat-coded" : cur === "flat-coded" ? "flat" : null;
       return "<div class=\"panel style-line\"><span>Art style: <b>" + esc(label(cur || state.styles.default)) + "</b></span>" +
-        (swap && !d.clips_done_flag ? "<button class=\"btn btn-small btn-ghost\" type=\"button\" data-style-pick=\"" + swap + "\">Switch to " + esc(label(swap)) + "</button>" : "") + "</div>";
+        (swap && !d.clips_done_flag ? "<button class=\"btn btn-small btn-ghost\" type=\"button\" data-style-pick=\"" + swap + "\">Switch to " + esc(label(swap)) + "</button>" : "") +
+        (!posted ? "<button class=\"btn btn-small\" type=\"button\" id=\"restyle-open\">Change style</button>" : "") + "</div>";
     }
-    const pv = d.style_previews || {}, pvc = d.style_preview_clips || {};
-    const hasPv = Object.keys(pv).length > 0;
-    const canPv = list.some((x) => x.frames === "code" && x.look);
-    const pvLine = !canPv ? "" : hasPv
-      ? "<p class=\"small muted\">Pictures marked <b>this topic</b> are drawn from this episode's own story. Cards marked <b>motion</b> play that scene moving: hover, or tap on a phone (the clips arrive a few minutes after the pictures). On the film styles the picture is a quick <b>sketch</b> of the look; the episode itself is drawn in more detail. The others are stock samples.</p>"
-      : d.chat_running ? "<p class=\"small\"><span class=\"spinner\" style=\"display:inline-block;vertical-align:middle\"></span> Claude is drawing this topic in each code style. The pictures appear here in a few minutes.</p>"
-      : "<p class=\"small\"><button class=\"btn btn-small\" type=\"button\" id=\"style-preview\">Show the code styles on this topic</button> <span class=\"muted\">Claude draws one picture of this story and it is shown in every code style. No credits.</span></p>";
-    return "<section class=\"panel" + (waiting ? " gate" : "") + "\"><h2>" + (waiting ? "Choose the art style" : "Art style") + "</h2>" +
-      "<p class=\"small\">" + (waiting ? "The runner picked this topic. Choose a style and the script and storyboard start right away."
-        : "Applies when the storyboard is made. " + (cur ? "Chosen: <b>" + esc(label(cur)) + "</b>." : "Nothing chosen yet (default: " + esc(label(state.styles.default)) + ").")) + "</p>" +
-      pvLine + "<div class=\"style-grid\">" + list.map((it) =>
-        "<div class=\"style-card" + (cur === it.id ? " on" : "") + "\">" +
-          (pv[it.id] ? "<div class=\"style-own\">" + (pvc[it.id]
-              ? "<video muted loop playsinline preload=\"none\" aria-label=\"This topic moving in " + esc(it.label) + "\" poster=\"" + esc(pv[it.id]) + "\" src=\"" + esc(pvc[it.id]) + "\" data-style-video></video><span class=\"chip chip-play\">▶ motion</span>"
-              : "<img loading=\"lazy\" alt=\"This topic in " + esc(it.label) + "\" src=\"" + esc(pv[it.id]) + "\">") + "<span class=\"chip\">" + (it.frames === "film" ? "this topic, sketch" : "this topic") + "</span></div>" :
-           it.sample_video ? "<video muted loop playsinline preload=\"none\" poster=\"" + esc(it.sample || "") + "\" src=\"" + esc(it.sample_video) + "\" data-style-video></video>"
+    const card = (it) =>
+        "<div class=\"style-card" + (cur === it.id ? " on" : "") + "\" data-cat=\"" + esc(it.category || "") + "\">" +
+          (it.sample_video ? "<video muted loop playsinline preload=\"none\" poster=\"" + esc(it.sample || "") + "\" src=\"" + esc(it.sample_video) + "\" data-style-video></video>"
             : it.sample ? "<img loading=\"lazy\" alt=\"\" src=\"" + esc(it.sample) + "\">" : "<div class=\"style-noimg\"></div>") +
           "<h3>" + esc(it.label) + "</h3><p class=\"small\">" + esc(it.about) + "</p>" +
           "<p class=\"small muted\">" + esc(it.cost) + " per episode</p>" +
-          "<button class=\"btn btn-small" + (cur === it.id && !waiting ? "" : " btn-gold") + "\" type=\"button\" data-style-pick=\"" + esc(it.id) + "\"" + (cur === it.id && !waiting ? " disabled" : "") + ">" +
-            (cur === it.id && !waiting ? "Chosen" : waiting ? "Use and start" : "Use this style") + "</button></div>").join("") +
-      "</div>" + (hidden ? "<p class=\"small muted\" style=\"margin-top:12px\">" + hidden + " more style" + (hidden === 1 ? "" : "s") + " need Moda (image frames and AI clips). Install the Moda CLI and log in to see them; see SETUP.md.</p>" : "") + "</section>";
+          "<button class=\"btn btn-small" + (cur === it.id && !waiting && !(restyling && rejected) ? "" : " btn-gold") + "\" type=\"button\" data-style-pick=\"" + esc(it.id) + "\"" + (cur === it.id && !waiting && !(restyling && rejected) ? " disabled" : "") + ">" +
+            (cur === it.id && !waiting && !(restyling && rejected) ? (restyling ? "Current" : "Chosen") : restyling && hasFrames ? "Redraw in this style" : waiting ? "Use and start" : "Use this style") + "</button></div>";
+    // The film library has ~100 styles (owner, 8 Dec 2026): the featured ones sit with the house styles, the rest fold
+    // into "More film styles" with a category filter, open when the chosen style is one of them.
+    const isMore = (x) => x.frames === "film" && !x.featured;
+    const main = list.filter((x) => !isMore(x)), more = list.filter(isMore);
+    const cats = [];
+    more.forEach((x) => { if (x.category && !cats.includes(x.category)) cats.push(x.category); });
+    const cat = cats.includes(state.styleCat) ? state.styleCat : "";
+    const moreHtml = !more.length ? "" :
+      "<details class=\"style-more\"" + (more.some((x) => x.id === cur) || state.styleMoreOpen ? " open" : "") + "><summary><b>More film styles</b> <span class=\"muted\">(" + more.length +
+        ", all code, no credits: explainers, diagrams, data, documentary, cartoons, print, games…)</span></summary>" +
+        "<div class=\"style-cats\">" + ["", ...cats].map((c) => "<button class=\"btn btn-small" + (c === cat ? "" : " btn-ghost") + "\" type=\"button\" data-style-cat=\"" + esc(c) + "\">" +
+          esc(c || "All") + " <span class=\"muted\">" + (c ? more.filter((x) => x.category === c).length : more.length) + "</span></button>").join("") + "</div>" +
+        "<div class=\"style-grid\">" + more.filter((x) => !cat || x.category === cat).map(card).join("") + "</div></details>";
+    const head = restyling && hasFrames
+      ? "<section class=\"panel gate\"><div class=\"box-head\"><h2>" + (rejected ? "Bring it back in another style" : "Change the art style") + "</h2>" +
+          (rejected ? "" : "<button class=\"btn btn-small btn-ghost\" type=\"button\" id=\"restyle-cancel\">Cancel</button>") + "</div>" +
+        "<p class=\"small\">Now: <b>" + esc(label(cur || state.styles.default)) + "</b>. Pick another look and Claude redraws the storyboard in it. " +
+          "The story, research, narration, caption and any recorded voice stay as they are; the old frames, clips and renders move to the channel's trash folder (not deleted). " +
+          (rejected ? "The episode leaves Rejected and its storyboard comes back for your review." : "The storyboard comes back for your review.") + "</p>"
+      : "<section class=\"panel" + (waiting ? " gate" : "") + "\"><h2>" + (waiting ? "Choose the art style" : "Art style") + "</h2>" +
+      "<p class=\"small\">" + (waiting ? "The runner picked this topic. Choose a style and the script and storyboard start right away."
+        : "Applies when the storyboard is made. " + (cur ? "Chosen: <b>" + esc(label(cur)) + "</b>." : "Nothing chosen yet (default: " + esc(label(state.styles.default)) + ").")) + "</p>";
+    return head +
+      "<div class=\"style-grid\">" + main.map(card).join("") + "</div>" + moreHtml +
+      (hidden ? "<p class=\"small muted\" style=\"margin-top:12px\">" + hidden + " more style" + (hidden === 1 ? "" : "s") + " need Moda (image frames and AI clips). Install the Moda CLI and log in to see them; see SETUP.md.</p>" : "") +
+      (chHidden ? "<p class=\"small muted\">" + chHidden + " style" + (chHidden === 1 ? " is" : "s are") + " hidden for this channel. Ask in the chat to show them again.</p>" : "") + "</section>";
   }
   function bindStyle(el, d) {
-    const sp = $("#style-preview", el);
-    if (sp) sp.onclick = async () => {
-      sp.disabled = true;
-      try { await POST("/api/episode/" + encodeURIComponent(d.id) + "/style-preview", {}); toast("Claude is drawing this topic. The pictures appear here in a few minutes.", "ok"); refreshEpisode(); }
-      catch (e) { toast(e.message); sp.disabled = false; }
-    };
+    $$("[data-style-cat]", el).forEach((b) => { b.onclick = () => { state.styleCat = b.dataset.styleCat; state.styleMoreOpen = true; drawTab(); }; });
+    const sm = $(".style-more", el);
+    if (sm) sm.ontoggle = () => { state.styleMoreOpen = sm.open; };
     $$("[data-style-video]", el).forEach((v) => {
       v.onmouseenter = () => { v.play().catch(() => {}); };
       v.onmouseleave = () => { v.pause(); };
       v.onclick = () => { if (v.paused) v.play().catch(() => {}); else v.pause(); };      // phones have no hover
     });
+    const ro = $("#restyle-open", el);
+    if (ro) ro.onclick = () => { state.restyle = d.id; drawTab(); };
+    const rc = $("#restyle-cancel", el);
+    if (rc) rc.onclick = () => { state.restyle = null; drawTab(); };
+    const hasFramesNow = ((d.storyboard || {}).scenes || []).some((s) => s.image);
+    if (hasFramesNow && !((d.status || {}).posted_at) && (d.stage === "rejected" || state.restyle === d.id)) {
+      $$("[data-style-pick]", el).forEach((b) => {
+        b.onclick = (ev) => {
+          const it = ((state.styles || {}).styles || []).find((x) => x.id === b.dataset.stylePick) || { label: b.dataset.stylePick, cost: "" };
+          confirmInline(ev.currentTarget, "Redraw the storyboard in " + it.label + "? Story, narration and voice stay; old frames, clips and renders go to the trash folder." + (it.cost ? " Cost: " + it.cost + "." : ""), async () => {
+            try {
+              const r = await POST("/api/episode/" + encodeURIComponent(d.id) + "/restyle", { style: b.dataset.stylePick });
+              state.restyle = null;
+              toast((r.restored ? "Brought back. " : "") + (r.started ? "Claude is redrawing the storyboard in the new style; you'll be notified." : "Style changed, but Claude is busy: ask in the chat to redraw the storyboard."), "ok");
+              renderEpisode(true);
+            } catch (e) { toast(e.message); }
+          }, { yes: "Redraw", calm: true });
+        };
+      });
+      return;
+    }
     $$("[data-style-pick]", el).forEach((b) => {
       b.onclick = async () => {
         b.disabled = true;
@@ -981,7 +1122,7 @@
         "<div class=\"btn-row\"><span id=\"unmark-wrap\"><button class=\"btn btn-small btn-ghost\" type=\"button\" id=\"unmark-posted\">Unmark as posted</button></span></div></section>";
     } else {
       html += "<section class=\"panel gate\"><h2>Publish to " + esc(chName()) + "</h2>" +
-        (approved ? "<p>Posts the approved video with the caption below, then adds the first comment. Nothing posts without this click.</p>" : "<p class=\"muted\">Approve the video on the <a href=\"" + epLink(d.id, "review") + "\">Review</a> tab first.</p>") +
+        (approved ? "<p>Posts the approved video with the caption below, then adds the first comment. An approved video posts only when you click here (or chose Approve &amp; post), or when the daily posting job takes it.</p>" : "<p class=\"muted\">Approve the video on the <a href=\"" + epLink(d.id, "review") + "\">Review</a> tab first.</p>") +
         "<p class=\"small\"><b>AI label:</b> this reel uses AI-made art. The API cannot set Instagram's “AI info” label, so after it posts, open the reel in the app (… → Edit → AI label) and switch it on.</p>" +
         (!f.caption_txt ? "<p class=\"red-text small\">caption.txt is missing: ask Claude to write the caption first.</p>" : "") +
         trialPickHtml(((st.publish || {}).trial) || d.trial_default || "off") +
@@ -993,8 +1134,10 @@
       "<div><section class=\"panel\"><h2>Caption</h2><pre class=\"pre-wrap\">" + esc(f.caption_txt || "(not written yet)") + "</pre></section>" +
       "<section class=\"panel\"><h2>First comment (sources)</h2><pre class=\"pre-wrap\">" + esc(f.first_comment_txt || "(not written yet)") + "</pre></section></div></div>";
     const last = latestJob("publish");
+    html += autoReplyHtml(f.auto_reply_json).html;
     if (last) html += "<section class=\"panel\"><h2>Last publish attempt</h2>" + jobBox(last) + "</section>";
     el.innerHTML = html;
+    bindAutoReply(el, d);
     bindLogs(el);
     const mp = $("#mark-posted", el);
     if (mp) mp.onclick = async () => {
@@ -1040,6 +1183,15 @@
   }
   function bindGate(el) {
     $$("[data-approve]", el).forEach((b) => { b.onclick = () => submitReview(b.dataset.approve, "approved", "", b); });
+    $$("[data-approve-only]", el).forEach((b) => { b.onclick = () => submitReview(b.dataset.approveOnly, "approved", "", b, { publish: false }); });
+    $$("[data-approve-post]", el).forEach((b) => {
+      b.onclick = (ev) => {
+        const tr = ($("#approve-trial", el) || {}).value || "off";
+        const q = tr === "off" ? "Approve and publish this reel to " + chName() + " now? It goes live to everyone immediately."
+          : "Approve and publish to " + chName() + " as a trial reel now? Only people who do not follow you see it" + (tr === "auto" ? ", until Instagram shares it with everyone." : ", until you share it in the app.");
+        confirmInline(ev.currentTarget, q, () => submitReview(b.dataset.approvePost, "approved", "", b, { publish: true, trial: tr }), { yes: tr === "off" ? "Approve & post" : "Approve & post as trial" });
+      };
+    });
     $$("[data-changes]", el).forEach((b) => { b.onclick = () => { const box = $("#note-" + b.dataset.changes); box.hidden = false; $("textarea", box).focus(); }; });
     $$("[data-note-cancel]", el).forEach((b) => { b.onclick = () => { $("#note-" + b.dataset.noteCancel).hidden = true; }; });
     $$("[data-note-send]", el).forEach((b) => {
@@ -1091,7 +1243,8 @@
         "<div class=\"btn-row\"><span id=\"use-final-wrap\"><button class=\"btn btn-small\" id=\"use-final\" type=\"button\" hidden>Use as final</button></span>" +
         "<a class=\"btn btn-small btn-ghost\" id=\"video-open\" href=\"" + esc(curV.url) + "\" target=\"_blank\" rel=\"noopener\">Open in new tab ↗</a><button class=\"btn btn-small\" type=\"button\" id=\"video-share\">Share…</button></div></div>" +
         "<div>" + (d.needs_what === "review_video" ? "<div class=\"btn-row\"><button class=\"btn btn-small\" type=\"button\" data-tg-send>📲 Send to Telegram</button></div>" : "") + gateHtml("video", "Video", st.video_review,
-          d.stage_index < STAGES.indexOf("video") ? "No render reviewed yet." : "Watch the final render with sound. " + (d.purana ? "Approving unlocks Publish." : "Approving lets you make the post kit."), d.stage === "review" || d.stage_index >= STAGES.indexOf("video")) +
+          d.stage_index < STAGES.indexOf("video") ? "No render reviewed yet." : "Watch the final render with sound. " + (d.purana ? (st.posted_at ? "Already posted." : "<b>Approve &amp; post</b> publishes it to " + esc(chName()) + " right away. <b>Approve only</b> keeps it ready to post: " + (d.daily_post ? "the daily posting job posts it at " + esc(d.daily_post) + " (next in line), or press Publish now on the Publish tab." : "post it from the Publish tab when you're ready.")) : "Approving lets you make the post kit."), d.stage === "review" || d.stage_index >= STAGES.indexOf("video"),
+          d.purana && !st.posted_at ? { post: true, trial: ((st.publish || {}).trial) || d.trial_default || "off" } : null) +
         historyHtml(st.history) + "</div></div>";
     } else {
       html += "<div class=\"panel gate\"><h2>Video</h2><p class=\"muted\">No video rendered yet." +
@@ -1101,6 +1254,15 @@
     el.innerHTML = html;
 
     $$("[data-approve]", el).forEach((b) => { b.onclick = () => submitReview(b.dataset.approve, "approved", "", b); });
+    $$("[data-approve-only]", el).forEach((b) => { b.onclick = () => submitReview(b.dataset.approveOnly, "approved", "", b, { publish: false }); });
+    $$("[data-approve-post]", el).forEach((b) => {
+      b.onclick = (ev) => {
+        const tr = ($("#approve-trial", el) || {}).value || "off";
+        const q = tr === "off" ? "Approve and publish this reel to " + chName() + " now? It goes live to everyone immediately."
+          : "Approve and publish to " + chName() + " as a trial reel now? Only people who do not follow you see it" + (tr === "auto" ? ", until Instagram shares it with everyone." : ", until you share it in the app.");
+        confirmInline(ev.currentTarget, q, () => submitReview(b.dataset.approvePost, "approved", "", b, { publish: true, trial: tr }), { yes: tr === "off" ? "Approve & post" : "Approve & post as trial" });
+      };
+    });
     $$("[data-changes]", el).forEach((b) => {
       b.onclick = () => { const box = $("#note-" + b.dataset.changes); box.hidden = false; $("textarea", box).focus(); };
     });
@@ -1148,14 +1310,21 @@
       };
     }
   }
-  function gateHtml(gate, label, review, help, active) {
+  function gateHtml(gate, label, review, help, active, post) {
     const r = review || { state: "pending" };
     const note = r.note ? "<p class=\"small\"><span class=\"muted\">Last note:</span> " + esc(r.note) + "</p>" : "";
     return "<section class=\"panel gate\"><h2>" + label + " review</h2>" +
       "<div class=\"review-state\">" + reviewChip(r) + (r.at ? "<span class=\"muted small\">" + esc(fmtDate(r.at)) + "</span>" : "") + "</div>" +
       note + "<p class=\"muted small\">" + help + "</p>" +
-      (active ? "<div class=\"btn-row\"><button class=\"btn btn-green\" type=\"button\" data-approve=\"" + gate + "\">" +
-        (r.state === "approved" ? "Approve again" : "Approve " + label.toLowerCase()) + "</button>" +
+      (active && post ? "<div class=\"field approve-post\"><label for=\"approve-trial\">Post as</label><select id=\"approve-trial\">" +
+        [["off", "Normal reel"], ["manual", "Trial reel, I share it later"], ["auto", "Trial reel, share if it does well"]].map((o) =>
+          "<option value=\"" + o[0] + "\"" + (post.trial === o[0] ? " selected" : "") + ">" + o[1] + "</option>").join("") +
+        "</select><small class=\"muted\">Only for Approve &amp; post. Cannot be changed after posting.</small></div>" : "") +
+      (active ? "<div class=\"btn-row\">" +
+        (post ? "<span id=\"approve-post-wrap\"><button class=\"btn btn-green\" type=\"button\" data-approve-post=\"" + gate + "\">Approve &amp; post</button></span>" +
+          "<button class=\"btn btn-ghost\" type=\"button\" data-approve-only=\"" + gate + "\">" + (r.state === "approved" ? "Approved (post later)" : "Approve only") + "</button>"
+        : "<button class=\"btn btn-green\" type=\"button\" data-approve=\"" + gate + "\">" +
+        (r.state === "approved" ? "Approve again" : "Approve " + label.toLowerCase()) + "</button>") +
         "<button class=\"btn btn-red\" type=\"button\" data-changes=\"" + gate + "\">Request changes</button>" +
         "<button class=\"btn btn-ghost btn-reject\" type=\"button\" data-reject=\"" + gate + "\">Reject</button></div>" +
         "<div class=\"note-box\" id=\"note-" + gate + "\" hidden><label for=\"note-text-" + gate + "\">What should change? This goes to Claude in the chat.</label>" +
@@ -1170,11 +1339,12 @@
       (x.note ? "<span class=\"muted\">" + esc(x.note) + "</span>" : "") + "</li>").join("");
     return "<section class=\"panel\"><h3>History</h3><ul class=\"history\">" + items + "</ul></section>";
   }
-  async function submitReview(gate, st, note, btn) {
+  async function submitReview(gate, st, note, btn, extra) {
     btn.disabled = true;
     const id = state.route.id;
+    let res = {};
     try {
-      await POST("/api/episode/" + encodeURIComponent(id) + "/review", { gate, state: st, note });
+      res = await POST("/api/episode/" + encodeURIComponent(id) + "/review", Object.assign({ gate, state: st, note }, extra || {})) || {};
     } catch (e) { toast(e.message); btn.disabled = false; return; }
     if (st === "changes") {
       const msg = "Changes requested on " + gate + ": " + note;
@@ -1188,7 +1358,11 @@
     } else if (st === "rejected") {
       await afterStatusChange("Rejected. The episode is off the board (files kept).");
     } else {
-      await afterStatusChange((gate === "script" ? "Script" : "Video") + " approved.");
+      await afterStatusChange(gate === "script" ? "Script approved."
+        : res.publishing ? "Video approved. Publishing now (see the Publish tab)."
+        : res.publish_error ? "Video approved, but publishing did not start: " + res.publish_error
+        : extra && extra.publish === false ? "Video approved, not posted. " + ((state.detail && state.detail.daily_post) ? "The daily posting job takes it, or use the Publish tab." : "Post it from the Publish tab when you're ready.")
+        : "Video approved.");
     }
   }
 
@@ -1213,30 +1387,64 @@
       "<div class=\"textbox " + (cls || "") + "\">" + esc(text) + "</div></section>";
   }
   // Texts for an outside comment-to-DM tool: someone comments the keyword, the tool replies and sends the resource.
+  // Keyword + what it sends (owner, 8 Dec 2026): one form for an episode's keyword (Post tab) and the channel's keywords
+  // (Tracking). Saved by the server, sent by tools/ig_comments.py when comment replies are on.
+  function ruleFieldsHtml(r, opts) {
+    r = r || {};
+    opts = opts || {};
+    const reps = (r.public_replies || []).concat(["", "", ""]).slice(0, 3);
+    const msgLen = (r.resource_message || "").length + (r.resource_link ? r.resource_link.length + 2 : 0);
+    return "<div class=\"kw-form\">" +
+      "<label class=\"kw-key\">Keyword<input type=\"text\" data-f=\"keyword\" maxlength=\"30\" placeholder=\"SHEET\" value=\"" + esc(r.keyword || "") + "\">" +
+        "<span class=\"muted small\">One word people comment. Any case matches.</span></label>" +
+      (opts.channel ? "<label class=\"sched-check\"><input type=\"checkbox\" data-f=\"enabled\"" + (r.enabled === false ? "" : " checked") + "> On</label>" : "") +
+      "<div class=\"kw-replies\"><span class=\"small\"><b>Public reply under the comment</b> <span class=\"muted\">(up to 3 wordings, used in turn so they don't all look the same)</span></span>" +
+        reps.map((t, k) => "<input type=\"text\" data-f=\"reply" + k + "\" maxlength=\"300\" placeholder=\"" + ["Sent! Check your messages 📩", "Done, look in your inbox", "On its way to your messages"][k] + "\" value=\"" + esc(t) + "\">").join("") + "</div>" +
+      "<label>Private message with the resource<textarea data-f=\"resource_message\" rows=\"4\" maxlength=\"1000\" placeholder=\"Here's the sheet. Fill your salary in row 1 and it splits the rest.\">" + esc(r.resource_message || "") + "</textarea></label>" +
+      "<label>Link in the message <span class=\"muted small\">(optional)</span><input type=\"url\" data-f=\"resource_link\" placeholder=\"https://…\" value=\"" + esc(r.resource_link || "") + "\"></label>" +
+      "<p class=\"muted small kw-count\">" + msgLen + " / 1000 characters</p>" +
+      (opts.del ? "<button class=\"btn btn-small btn-ghost\" type=\"button\" data-kw-del>Remove this keyword</button>" : "") + "</div>";
+  }
+  function readRule(box) {
+    const v = (f) => { const x = box.querySelector("[data-f=\"" + f + "\"]"); return x ? (x.type === "checkbox" ? x.checked : x.value.trim()) : ""; };
+    const out = { keyword: v("keyword"), public_replies: [v("reply0"), v("reply1"), v("reply2")].filter(Boolean), resource_message: v("resource_message"), resource_link: v("resource_link") };
+    if (box.querySelector("[data-f=\"enabled\"]")) out.enabled = v("enabled");
+    return out;
+  }
+  function bindRuleCounters(el) {
+    $$(".kw-form", el).forEach((box) => {
+      const upd = () => { const r = readRule(box); const n = r.resource_message.length + (r.resource_link ? r.resource_link.length + 2 : 0);
+        const c = box.querySelector(".kw-count"); if (c) { c.textContent = n + " / 1000 characters"; c.classList.toggle("red-text", n > 1000); } };
+      $$("textarea, input", box).forEach((x) => { x.addEventListener("input", upd); });
+    });
+  }
   function autoReplyHtml(raw) {
-    if (!raw) return { html: "<section class=\"panel\"><h2>Comment replies</h2><p class=\"muted small\">No auto-reply texts for this episode. To get them, ask Claude in the chat: \"write the comment reply kit for this episode\". To have them written for every episode, ask it to switch comment replies on for this channel.</p></section>", copy: {} };
-    let a;
-    try { a = JSON.parse(raw); } catch (e) { return { html: "<section class=\"panel\"><h2>Comment replies</h2><p class=\"red-text small\">auto-reply.json cannot be read: ask Claude to fix it.</p></section>", copy: {} }; }
-    const copy = {};
-    const item = (key, label, hint, text) => {
-      if (!text) return "";
-      copy["ar-" + key] = text;
-      return "<div class=\"ar-item\"><div class=\"box-head\"><div><b>" + label + "</b><div class=\"muted small\">" + hint + "</div></div>" +
-        "<button class=\"btn btn-small\" type=\"button\" data-copy=\"ar-" + key + "\">Copy</button></div><div class=\"textbox\">" + esc(text) + "</div></div>";
+    let a = null;
+    if (raw) { try { a = JSON.parse(raw); } catch (e) { a = null; } }
+    const wall = !!(a && a.follow_message);
+    return { html: "<section class=\"panel\" id=\"ar-panel\"><div class=\"box-head\"><h2>Keyword and private message</h2>" +
+        (a && a.keyword ? "<span class=\"chip\">" + esc(a.keyword) + "</span>" : "") + "</div>" +
+      "<p class=\"muted small\" style=\"margin-top:0\">" + (a ? "Claude's draft is filled in: change anything and save. " : "No keyword yet for this reel. Type one, or ask Claude in the chat to write the kit. ") +
+        "When comment replies are on (Tracking page), everyone who comments this word gets the public reply and the message. " +
+        "The caption has to ask for the word.</p>" +
+      (raw && !a ? "<p class=\"red-text small\">auto-reply.json could not be read; saving here replaces it.</p>" : "") +
+      ruleFieldsHtml(a || {}) +
+      (wall ? "<p class=\"muted small\">The follow-first texts Claude wrote are kept for an outside tool; the dashboard itself sends the resource to everyone who comments the word.</p>" : "") +
+      "<div class=\"btn-row\"><button class=\"btn btn-small btn-gold\" type=\"button\" id=\"ar-save\">Save keyword and message</button><span class=\"small\" id=\"ar-note\"></span></div></section>", copy: {} };
+  }
+  function bindAutoReply(el, d) {
+    const box = $("#ar-panel", el);
+    if (!box) return;
+    bindRuleCounters(box);
+    $("#ar-save", box).onclick = async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const r = await POST("/api/episode/" + encodeURIComponent(d.id) + "/auto-reply", readRule(box));
+        $("#ar-note", box).textContent = (r.warnings || []).join(" ");
+        toast("Saved: " + r.auto_reply.keyword, "ok");
+      } catch (e) { toast(e.message); }
+      ev.target.disabled = false;
     };
-    const replies = (a.public_replies || []).filter(Boolean);
-    const wall = !!a.follow_message;
-    let h = "<section class=\"panel\"><div class=\"box-head\"><h2>Comment replies</h2><span class=\"chip\">" + (wall ? "Follow first, then the resource" : "Resource sent straight away") + "</span></div>" +
-      "<p class=\"muted small\" style=\"margin-top:0\">Paste these into your comment-to-message tool after the reel is posted, and choose this reel there. The dashboard does not send them itself.</p>" +
-      "<div class=\"ar-list\">" +
-      item("keyword", "1. Keyword", "The word people comment. The caption already asks for it.", a.keyword) +
-      replies.map((r, i) => item("reply" + i, (i ? "" : "2. ") + "Public reply" + (replies.length > 1 ? " " + (i + 1) : ""), i ? "Another wording, so replies do not all look the same." : "Shown under their comment.", r)).join("") +
-      item("follow", "3. First message", "Asks them to follow." + (a.follow_button ? " Button text: " + esc(a.follow_button) : ""), a.follow_message) +
-      item("notyet", "If they are not following yet", "Sent when they tap the button without following.", a.not_following_message) +
-      item("resource", (wall ? "4. " : "3. ") + "Message with the resource", wall ? "Sent only to followers." : "Sent to everyone who comments the keyword.", a.resource_message) +
-      item("link", "Link in that message", "", a.resource_link) + "</div>";
-    if (!a.resource_link && !/https?:\/\//.test(a.resource_message || "")) h += "<p class=\"small muted\">No link yet: the resource message carries the text itself.</p>";
-    return { html: h + "</section>", copy };
   }
 
   function bindCopy(el, map) {
@@ -1297,8 +1505,8 @@
       if (!st0.posted_at) return "";
       const c = st0.cleanup;
       return "<section class=\"panel\"><h2>Clean up</h2>" +
-        (c ? "<p class=\"small\">Cleaned " + esc(fmtDate(c.at)) + ": " + esc(String(c.freed_mb)) + " MB moved to the Trash (" + esc(String((c.moved || []).length)) + " items). Empty the Trash to free the space for good.</p>"
-           : "<p class=\"small muted\">After posting, old renders, the full-quality master, test snapshots, auditions, unused photo candidates and the post-kit copy of the video move to the macOS Trash. The posted video, script, research, voice and sound effects stay.</p>") +
+        (c ? "<p class=\"small\">Cleaned " + esc(fmtDate(c.at)) + ": " + esc(String(c.freed_mb)) + " MB deleted" + (c.files ? " (" + esc(String(c.files)) + " files)" : "") + ". The videos, audio and pictures of this episode are gone from this computer; its script, caption, sources and numbers stay.</p>"
+           : "<p class=\"small muted\">After posting, every video, audio and picture file of this episode is deleted for good (the posted video too: it lives on Instagram). The script, research, caption, sources and numbers stay.</p>") +
         "<div class=\"btn-row\"><button class=\"btn\" type=\"button\" id=\"run-cleanup\">" + (c ? "Clean up again" : "Clean up now") + "</button></div></section>";
     })();
     const f = d.files || {};
@@ -1353,10 +1561,11 @@
     el.innerHTML = sharePanel + html + cleanupHtml;
     $$("[data-share]", el).forEach((b) => { b.onclick = () => shareToPhone(d.id, b.dataset.share, b); });
     const rc = $("#run-cleanup", el);
-    if (rc) rc.onclick = (ev) => confirmInline(ev.currentTarget, "Move this episode's leftover files to the Trash?",
+    if (rc) rc.onclick = (ev) => confirmInline(ev.currentTarget, "Delete this episode's videos, audio and pictures for good? This cannot be undone.",
       () => startJob("cleanup", d.id, null, rc), { yes: "Clean up" });
 
     bindCopy(el, Object.assign({ caption: f.caption_txt, comment: f.first_comment_txt }, ar.copy));
+    bindAutoReply(el, d);
     const mk = $("#make-kit", el);
     if (mk) mk.onclick = (ev) => {
       const go = () => startJob("postkit", d.id, null, mk);
@@ -1458,7 +1667,7 @@
     return "<div class=\"job-box\" data-job-box=\"" + esc(j.job_id) + "\" style=\"margin-top:12px\">" +
       "<div class=\"btn-row small\"><strong>" + esc(JOB_LABEL[j.action] || j.action) + "</strong>" + jobChip(j.state) +
       "<span class=\"muted\">" + esc(fmtDate(j.started)) + (j.ended ? " → " + esc(fmtDate(j.ended)) : "") + "</span>" +
-      (j.state === "running" ? "<span class=\"spinner\"></span>" : "") + "</div>" +
+      (j.state === "running" ? "<span class=\"spinner\"></span><button class=\"btn btn-small btn-ghost\" type=\"button\" data-job-stop=\"" + esc(j.job_id) + "\">Stop</button>" : "") + "</div>" +
       "<pre class=\"log\" data-job-log=\"" + esc(j.job_id) + "\">" + esc(j.log_tail || (j.state === "running" ? "Starting…" : "(open to load the log)")) + "</pre>" +
       (outs.length ? "<div class=\"thumbs\">" + outs.map((u) => "<a href=\"" + esc(u) + "\" target=\"_blank\" rel=\"noopener\" style=\"background-image:url('" + esc(u) + "')\" title=\"" + esc(mediaName(u)) + "\"></a>").join("") + "</div>" : "") +
       (other.length ? "<ul class=\"file-list\">" + other.map((u) => "<li><a href=\"" + esc(u) + "\" target=\"_blank\" rel=\"noopener\">" + esc(mediaName(u)) + "</a></li>").join("") + "</ul>" : "") +
@@ -1542,6 +1751,95 @@
       sendChat(d.id, "Re-record the voiceover for this episode with voice " + v.id + " (" + (v.name || "") + "): run tools/vo_elevenlabs.py (it picks up the episode's voice setting), then tools/vo_append.py for the closing question, then rebuild. Estimate the credits and ask me to confirm first.", { open: true });
     };
   }
+  // Character voices: who reads each @NAME: line, this channel's cast (brand/voices.json), and a free Voice Library search.
+  function castPanelHtml(d) {
+    const cast = d.cast || {}, roles = Object.keys(cast), sp = d.speakers || [], f = state.castFind && state.castFind.ep === d.id ? state.castFind : {};
+    const posted = !!(d.status || {}).posted_at;
+    let h = "<section class=\"panel\" id=\"cast-panel\"><h2>Character voices</h2>";
+    if (sp.length) {
+      h += "<p class=\"muted small\" style=\"margin-top:0\">Each character's lines (<code>@NAME:</code> in the narration) are read by the voice chosen here." +
+        (sp.some((x) => x.recorded === false) ? " <b>Some lines were recorded with another voice: record the voice again to hear the change.</b>" : "") + "</p><div class=\"cast-map\">";
+      sp.forEach((x) => {
+        const opts = "<option value=\"\"" + (!x.voice ? " selected" : "") + ">— narrator reads it —</option>" +
+          roles.map((r) => "<option value=\"" + esc(r) + "\"" + (x.role === r ? " selected" : "") + ">" + esc(r.replace(/_/g, " ").toLowerCase()) + " · " + esc((cast[r].name || "").split(" - ")[0]) + "</option>").join("") +
+          (x.voice && !x.role ? "<option selected value=\"" + esc(x.voice) + "\">voice " + esc(x.voice) + "</option>" : "");
+        h += "<div class=\"cast-row\"><b>" + esc(x.name) + "</b><select data-speaker=\"" + esc(x.name) + "\"" + (posted ? " disabled" : "") + ">" + opts + "</select>" +
+          (!x.voice ? "<span class=\"chip red\">no voice</span>" : x.recorded === false ? "<span class=\"chip gold\">not recorded yet</span>" : "") + "</div>";
+      });
+      h += "</div>";
+    } else {
+      h += "<p class=\"muted small\" style=\"margin-top:0\">This narration has no character lines; the narrator reads everything.</p>";
+    }
+    h += "<h3>This channel's cast</h3>";
+    h += roles.length ? "<div class=\"bed-list\">" + roles.map((r) => {
+      const c = cast[r];
+      return "<div class=\"bed\"><div class=\"bed-head\"><div><b>" + esc(r.replace(/_/g, " ").toLowerCase()) + "</b> " +
+        (c.approved ? "<span class=\"chip green\">approved</span>" : "<span class=\"chip gold\">not approved</span>") +
+        "<div class=\"small\">" + esc(c.name || c.id) + "</div><div class=\"muted small\">" + esc(c.for || "") + "</div></div></div>" +
+        (c.preview_url ? "<audio controls preload=\"none\" src=\"" + esc(safeUrl(c.preview_url)) + "\"></audio>" : "") +
+        "<div class=\"btn-row\">" + (c.approved ? "<button class=\"btn btn-small btn-ghost\" type=\"button\" data-cast-approve=\"" + esc(r) + "\" data-v=\"0\">Withdraw approval</button>"
+          : "<button class=\"btn btn-small btn-green\" type=\"button\" data-cast-approve=\"" + esc(r) + "\" data-v=\"1\">Approve</button>") +
+        "<button class=\"btn btn-small btn-ghost\" type=\"button\" data-cast-drop=\"" + esc(r) + "\">Take out of cast</button></div></div>";
+    }).join("") + "</div>" : "<p class=\"muted small\">No cast yet. Find voices below and add them by role (old woman, young man, child…). Claude does the same when a story needs a voice the cast lacks.</p>";
+    h += "<h3>Find a voice</h3><p class=\"muted small\" style=\"margin-top:0\">Free: searches ElevenLabs' Voice Library, nothing is recorded. Any language works: ElevenLabs reads " +
+      esc(d.language_code || "the narration's language") + " with any voice; voices verified in it come first. The sample clip is usually English.</p>" +
+      "<div class=\"cast-find\"><select id=\"cf-gender\"><option value=\"\">any gender</option><option value=\"female\">female</option><option value=\"male\">male</option></select>" +
+      "<select id=\"cf-age\"><option value=\"\">any age</option><option value=\"young\">young</option><option value=\"middle_aged\">middle aged</option><option value=\"old\">old</option></select>" +
+      "<input type=\"text\" id=\"cf-words\" placeholder=\"e.g. warm grandmother, calm\" value=\"" + esc(f.words || "") + "\">" +
+      "<label class=\"small\"><input type=\"checkbox\" id=\"cf-lang\"" + (f.lang ? " checked" : "") + "> only labelled " + esc(d.language_code || "") + "</label>" +
+      "<button class=\"btn\" type=\"button\" id=\"cf-go\">Search</button></div>";
+    if (f.loading) h += "<p class=\"muted small\"><span class=\"spinner\" style=\"display:inline-block;vertical-align:middle\"></span> Searching…</p>";
+    if (f.error) h += "<p class=\"small red-text\">" + esc(f.error) + "</p>";
+    if (f.results) h += f.results.length ? "<div class=\"bed-list\">" + f.results.map((v, i) =>
+      "<div class=\"bed\"><div><b>" + esc(v.name) + "</b><div class=\"small\">" + ["gender", "age", "accent"].filter((k) => v[k]).map((k) => "<span class=\"chip\">" + esc(String(v[k]).replace(/_/g, " ")) + "</span>").join(" ") +
+      (v.speaks && v.speaks.length ? " <span class=\"muted\">speaks " + esc(v.speaks.slice(0, 6).join(", ")) + "</span>" : "") + "</div><div class=\"muted small\">" + esc(v.description || "") + "</div></div>" +
+      (v.preview_url ? "<audio controls preload=\"none\" src=\"" + esc(safeUrl(v.preview_url)) + "\"></audio>" : "") +
+      "<div class=\"cast-add\"><input type=\"text\" data-cf-role=\"" + i + "\" placeholder=\"role, e.g. OLD_WOMAN\"><input type=\"text\" data-cf-for=\"" + i + "\" placeholder=\"plays, e.g. grandmothers\"><button class=\"btn btn-small\" type=\"button\" data-cf-add=\"" + i + "\">Add to cast</button></div></div>").join("") + "</div>"
+      : "<p class=\"muted small\">No voices found: try fewer filters or other words.</p>";
+    return h + "</section>";
+  }
+  function bindCastPanel(el, d) {
+    const redraw = () => { const p = $("#cast-panel", el); if (p) { p.outerHTML = castPanelHtml(d); bindCastPanel(el, d); } };
+    const g = $("#cf-gender", el), a = $("#cf-age", el), f = state.castFind && state.castFind.ep === d.id ? state.castFind : null;
+    if (f && g) { g.value = f.gender || ""; a.value = f.age || ""; }
+    $$("[data-speaker]", el).forEach((s) => {
+      s.onchange = async () => {
+        try { await POST("/api/episode/" + encodeURIComponent(d.id) + "/speaker", { name: s.dataset.speaker, role: s.value }); toast("Voice set for " + s.dataset.speaker + ".", "ok"); refreshEpisode(); }
+        catch (e) { toast(e.message); }
+      };
+    });
+    $$("[data-cast-approve]", el).forEach((b) => {
+      b.onclick = async () => {
+        try { await POST("/api/cast/approve", { role: b.dataset.castApprove, approved: b.dataset.v === "1" }); refreshEpisode(); } catch (e) { toast(e.message); }
+      };
+    });
+    $$("[data-cast-drop]", el).forEach((b) => {
+      b.onclick = async () => {
+        if (!confirm("Take " + b.dataset.castDrop + " out of this channel's cast? Episodes that use the role fall back to the narrator.")) return;
+        try { await POST("/api/cast/drop", { role: b.dataset.castDrop }); refreshEpisode(); } catch (e) { toast(e.message); }
+      };
+    });
+    const go = $("#cf-go", el);
+    if (go) go.onclick = async () => {
+      const q = { ep: d.id, gender: g.value, age: a.value, words: ($("#cf-words", el).value || "").trim(), lang: $("#cf-lang", el).checked };
+      state.castFind = Object.assign({}, q, { loading: true }); redraw();
+      try {
+        const r = await POST("/api/voices/find", { gender: q.gender, age: q.age, words: q.words, lang: q.lang ? (d.language_code || "") : "" });
+        state.castFind = Object.assign({}, q, { results: r.voices || [] });
+      } catch (e) { state.castFind = Object.assign({}, q, { error: e.message }); }
+      redraw();
+    };
+    $$("[data-cf-add]", el).forEach((b) => {
+      b.onclick = async () => {
+        const i = b.dataset.cfAdd, v = state.castFind.results[+i];
+        const role = ($("[data-cf-role=\"" + i + "\"]", el).value || "").trim();
+        if (!role) { toast("Give the role a name first, e.g. OLD_WOMAN."); return; }
+        b.disabled = true;
+        try { await POST("/api/cast", { role, voice_id: v.id, for: ($("[data-cf-for=\"" + i + "\"]", el).value || "").trim() }); toast(role.toUpperCase() + " added to the cast.", "ok"); refreshEpisode(); }
+        catch (e) { toast(e.message); b.disabled = false; }
+      };
+    });
+  }
   const PRODUCE_PROMPT = "Script is approved. Produce the video: PRODUCTION.md steps 6–13 (voice with the episode's voice setting, closing question, music download, sound effects, build script, build, check, snapshots, render). Estimate the ElevenLabs credits for the voice and sound effects and ask me to confirm before spending them.";
   function nextStepHtml(d) {
     if (d.has_build) return "";
@@ -1569,7 +1867,7 @@
     return "<section class=\"panel\"><h2>Background music</h2><p class=\"muted small\" style=\"margin-top:0\">Listen and choose the one that suits this story. " +
       (posted ? "This episode is posted, so its music is fixed." : "After choosing, press Build again so the video carries it.") + "</p><div class=\"bed-list\">" +
       beds.map((b) => {
-        const on = a.bed ? a.bed === b.track : b.name === "tanpura";
+        const on = !!a.bed && a.bed === b.track;
         return "<div class=\"bed" + (on ? " on" : "") + "\"><div class=\"bed-head\"><div><b>" + esc(b.name.replace(/-/g, " ")) + "</b>" + (on ? " <span class=\"chip green\">In use</span>" : "") +
           "<div class=\"muted small\">" + esc(b.mood || "") + "</div></div>" +
           (on || posted ? "" : "<button class=\"btn btn-small\" type=\"button\" data-bed=\"" + esc(b.name) + "\">Use this</button>") + "</div>" +
@@ -1599,7 +1897,7 @@
   function tabBuild(el, d) {
     const running = state.episodeJobs.find((j) => (state.jobCache[j.job_id] || j).state === "running");
     const notReady = !d.has_build && !d.purana;
-    let html = (d.purana ? audioPanelHtml(d, false) + puranaVoiceHtml(d, running) : nextStepHtml(d)) + voicePanelHtml(d) + "<section class=\"panel\"><h2>Run a step</h2><p class=\"muted small\">These run locally, with no paid APIs. One job at a time per episode." +
+    let html = (d.purana ? audioPanelHtml(d, false) + puranaVoiceHtml(d, running) : nextStepHtml(d)) + voicePanelHtml(d) + castPanelHtml(d) + "<section class=\"panel\"><h2>Run a step</h2><p class=\"muted small\">These run locally, with no paid APIs. One job at a time per episode." +
       (running ? " <b>A " + esc(JOB_LABEL[running.action] || running.action) + " job is running.</b>" : "") +
       (notReady ? " <b>These unlock once Claude has written this episode's build script.</b>" : "") + "</p><div class=\"job-actions\">" +
       BUILD_ACTIONS.map(([a, label, help]) => "<div class=\"panel job-action\" style=\"margin:0\"><strong>" + label + "</strong><p>" + esc(help) + "</p>" +
@@ -1615,6 +1913,7 @@
     el.innerHTML = html;
     bindMusicPick(el, d);
     bindVoicePanel(el, d);
+    bindCastPanel(el, d);
     const rv = $("#record-voice", el);
     if (rv) rv.onclick = (ev) => confirmInline(ev.currentTarget, "Spend about " + d.costs.voice_eleven.toLocaleString() + " ElevenLabs credits to record the voice?", () => startJob("voice", d.id, { confirm: true }, rv), { yes: "Record", calm: true });
     const pv = $("#produce-video", el);
@@ -1708,17 +2007,94 @@
       } catch (e) { busy(false); toast(e.status === 409 ? "A sync is already running." : e.message); }
     };
   }
+  // Comment replies (owner, 8 Dec 2026): keyword comments get a public reply and the resource by private message.
+  // Server: comments_* in server.py; worker: tools/ig_comments.py.
+  function channelKeywordsHtml(c) {
+    const rules = state.kwDraft || (c.config.keywords || []);
+    const counts = c.config.keyword_counts || {};
+    return "<details class=\"kw-channel\"" + (state.kwOpen || state.kwDraft ? " open" : "") + " id=\"kw-channel\"><summary><b>Channel keywords</b> <span class=\"muted small\">(" + rules.length +
+        ", work on every reel of the last " + esc(c.config.days) + " days; a reel's own keyword comes first)</span></summary>" +
+      (rules.length ? "" : "<p class=\"muted small\">None yet. Add one for something you offer all the time, for example a budget sheet.</p>") +
+      rules.map((r, i) => { const n = counts[(r.keyword || "").toLowerCase()] || {};
+        return "<div class=\"kw-card\" data-kw-i=\"" + i + "\">" + (r.keyword && n.matched ? "<p class=\"muted small\">" + n.matched + " comments · " + n.replied + " replied · " + n.messaged + " messaged</p>" : "") +
+          ruleFieldsHtml(r, { channel: true, del: true }) + "</div>"; }).join("") +
+      "<div class=\"btn-row\"><button class=\"btn btn-small\" type=\"button\" id=\"kw-add\">Add a keyword</button>" +
+        "<button class=\"btn btn-small btn-gold\" type=\"button\" id=\"kw-save\">Save channel keywords</button>" +
+        (state.kwDraft ? "<span class=\"small\">Not saved yet.</span>" : "") + "</div></details>";
+  }
+  function bindChannelKeywords(c) {
+    const wrap = $("#kw-channel");
+    if (!wrap) return;
+    wrap.ontoggle = () => { state.kwOpen = wrap.open; };
+    bindRuleCounters(wrap);
+    const current = () => $$(".kw-card", wrap).map(readRule);
+    $("#kw-add").onclick = () => { state.kwDraft = current().concat([{ keyword: "", public_replies: [], resource_message: "", resource_link: "", enabled: true }]); drawComments(); };
+    $$("[data-kw-del]", wrap).forEach((b) => { b.onclick = () => {
+      const i = parseInt(b.closest(".kw-card").dataset.kwI, 10);
+      state.kwDraft = current().filter((_, k) => k !== i); drawComments(); }; });
+    $("#kw-save").onclick = async (ev) => {
+      ev.target.disabled = true;
+      try { await POST("/api/comments", { keywords: current() }); state.kwDraft = null; toast("Channel keywords saved.", "ok"); drawComments(); }
+      catch (e) { toast(e.message); ev.target.disabled = false; }
+    };
+  }
+  async function drawComments() {
+    const box = $("#comments-panel");
+    if (!box) return;
+    let c;
+    try { c = await GET("/api/comments"); } catch (e) { return; }
+    if (!$("#comments-panel")) return;
+    const cfg = c.config || {};
+    const on = !!cfg.enabled;
+    const fmt = (iso) => iso ? fmtDate(iso) : "never";
+    box.innerHTML = "<section class=\"panel\"><div class=\"box-head\"><h2>💬 Comment replies</h2>" +
+        "<label class=\"sched-check\"><input type=\"checkbox\" id=\"cm-on\"" + (on ? " checked" : "") + "> " + (on ? "On" : "Off") + "</label></div>" +
+      "<p class=\"small\">When someone comments a reel's keyword (from its <code>auto-reply.json</code>), the account replies under the comment and sends them the resource as a private message. " +
+        "One reply per person per reel; checked every " + esc(cfg.every_minutes) + " minutes for reels posted in the last " + esc(cfg.days) + " days. Nothing is hidden or deleted.</p>" +
+      "<div class=\"sched-grid\"><label class=\"sched-check\"><input type=\"checkbox\" id=\"cm-pub\"" + (cfg.public_reply ? " checked" : "") + "> Reply under the comment</label>" +
+        "<label class=\"sched-check\"><input type=\"checkbox\" id=\"cm-dm\"" + (cfg.dm ? " checked" : "") + "> Send the resource by message</label>" +
+        "<label>Watch reels for<input type=\"number\" min=\"1\" max=\"60\" id=\"cm-days\" value=\"" + esc(cfg.days) + "\"> days</label></div>" +
+      (c.dm_error ? "<p class=\"small\">⚠️ Instagram refused the private messages, so only public replies went out; the messages are tried again each day (within 7 days of each comment). Instagram said: <i>" + esc(c.dm_error) +
+          "</i>. Messaging needs the messaging permission on the token and Meta's approval: see <b>Instagram token</b> on the home page.</p>"
+        : c.dm_works_since ? "<p class=\"small muted\">Private messages work (since " + esc(c.dm_works_since) + ").</p>" : "") +
+      channelKeywordsHtml(c) +
+      (c.reels.length ? "<h3 style=\"margin-top:16px\">Per reel</h3><div class=\"table-wrap\"><table><thead><tr><th>Reel</th><th>Keyword</th><th class=\"num\">Comments</th><th class=\"num\">Replied</th><th class=\"num\">Messaged</th><th>Checked</th></tr></thead><tbody>" +
+        c.reels.map((r) => "<tr><td><a href=\"" + epLink(r.id) + "\">" + esc(r.title) + "</a>" + (r.posted_at ? "" : " <span class=\"muted small\">not posted</span>") + (r.has_resource ? "" : " <span class=\"muted small\">no resource text</span>") + "</td>" +
+          "<td class=\"mono\">" + esc(r.keyword) + "</td><td class=\"num\">" + esc(r.counts.matched || 0) + "</td><td class=\"num\">" + esc(r.counts.replied || 0) + "</td><td class=\"num\">" + esc(r.counts.messaged || 0) + "</td>" +
+          "<td class=\"small muted\">" + esc(r.checked_at ? fmt(r.checked_at) : "–") + "</td></tr>").join("") + "</tbody></table></div>"
+        : "<p class=\"muted small\">No reel has a keyword yet. Claude writes <code>auto-reply.json</code> for keyword reels when this channel's CHANNEL.md has comment replies on.</p>") +
+      "<div class=\"btn-row\"><button class=\"btn btn-small btn-gold\" type=\"button\" id=\"cm-save\">Save</button>" +
+        "<button class=\"btn btn-small\" type=\"button\" id=\"cm-check\"" + (on ? "" : " disabled") + ">Check now</button>" +
+        "<button class=\"btn btn-small btn-ghost\" type=\"button\" id=\"cm-dry\">Test (sends nothing)</button>" +
+        "<span class=\"muted small\">Last check: " + esc(fmt(c.last_run)) + "</span></div><pre class=\"auto-log\" id=\"cm-out\" hidden></pre></section>";
+    bindChannelKeywords(c);
+    const save = async (extra) => POST("/api/comments", Object.assign({ public_reply: $("#cm-pub").checked, dm: $("#cm-dm").checked, days: parseInt($("#cm-days").value, 10) || 14 }, extra || {}));
+    $("#cm-save").onclick = async () => { try { await save(); toast("Comment replies saved.", "ok"); drawComments(); } catch (e) { toast(e.message); } };
+    $("#cm-on").onchange = (ev) => {
+      const want = ev.target.checked;
+      ev.target.checked = !want;
+      confirmInline(ev.currentTarget, want ? "Switch on comment replies? The account will reply to keyword comments and message those people by itself."
+        : "Switch off comment replies?", async () => { try { await save({ enabled: want }); toast(want ? "Comment replies are on." : "Comment replies are off.", "ok"); drawComments(); } catch (e) { toast(e.message); } },
+        { yes: want ? "Switch on" : "Switch off", calm: !want });
+    };
+    const show = (o) => { const pre = $("#cm-out"); pre.hidden = false; pre.textContent = o.ok ? "Reels checked: " + o.reels + " · keyword comments: " + o.matched + " · replied: " + o.replied + " · messaged: " + o.messaged +
+      (o.dry ? " (test: nothing sent)" : "") + ((o.errors || []).length ? "\n" + o.errors.join("\n") : "") + (o.dm_blocked ? "\nMessages refused: " + o.dm_blocked : "") : "Failed: " + (o.error || "unknown"); };
+    $("#cm-dry").onclick = async (ev) => { ev.target.disabled = true; try { show(await POST("/api/comments/check", { dry: true })); } catch (e) { toast(e.message); } ev.target.disabled = false; };
+    $("#cm-check").onclick = async (ev) => { ev.target.disabled = true; try { show(await POST("/api/comments/check", {})); drawComments(); } catch (e) { toast(e.message); ev.target.disabled = false; } };
+  }
   async function renderTracking() {
     if (!state.episodes.length) await loadEpisodes();
     const posted = state.episodes.filter((e) => e.stage === "posted" || e.archived);
     let html = "<div class=\"page-head\"><h1>Tracking</h1><div class=\"btn-row\"><span id=\"sync-state\" class=\"muted small\"></span><button class=\"btn btn-gold\" type=\"button\" id=\"pull-stats\">Sync stats now</button></div></div>" +
-      "<p class=\"muted small\">Views, reach, shares, saves and watch time for every posted reel, straight from the Instagram API (free). Syncs by itself every 6 hours; press <b>Sync stats now</b> for the latest numbers.</p>";
+      "<p class=\"muted small\">Views, reach, shares, saves and watch time for every posted reel, straight from the Instagram API (free). Syncs by itself every 6 hours; press <b>Sync stats now</b> for the latest numbers.</p><div id=\"comments-panel\"></div>";
     setTimeout(bindSync, 0);
+    setTimeout(drawComments, 0);
     if (!posted.length) { setMain(html + "<div class=\"empty\">Nothing posted yet. Mark a reel as posted on its Post tab.</div>"); return; }
     setMain(html + "<div class=\"loading\">Loading numbers…</div>");
     const details = await Promise.all(posted.map((e) => GET("/api/episode/" + encodeURIComponent(e.id)).catch(() => null)));
     if (state.route.view !== "tracking") return;
     setTimeout(bindSync, 0);
+    setTimeout(drawComments, 0);
     const rows = details.filter((d) => d && d.status && d.status.posted_at).map((d) => {
       const st = d.status || {};
       const m = (st.metrics || []).slice().sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] || null;
@@ -1766,7 +2142,12 @@
     const open = new Set($$("#main details.job[open]").map((x) => x.dataset.id));
     const jobs = await GET("/api/jobs");
     if (state.route.view !== "jobs") return;
-    let html = "<div class=\"page-head\"><h1>Jobs</h1><div class=\"btn-row\"><button class=\"btn btn-small\" id=\"jobs-refresh\" type=\"button\">Refresh</button></div></div>";
+    let html = "<div class=\"page-head\"><h1>Jobs</h1><div class=\"btn-row\"><span id=\"stop-all-wrap\"><button class=\"btn btn-small btn-ghost\" id=\"stop-all\" type=\"button\">Stop everything</button></span>" +
+      "<button class=\"btn btn-small\" id=\"jobs-refresh\" type=\"button\">Refresh</button></div></div>";
+    setTimeout(() => { const sa = $("#stop-all"); if (sa) sa.onclick = (ev) => confirmInline(ev.currentTarget, "Stop every job and every Claude chat of this channel now? Automated episodes that were working pause until you press Resume.", async () => {
+      try { const r = await POST("/api/stop-all", {}); toast("Stopped " + r.jobs.length + " job(s) and " + r.chats.length + " chat(s).", "ok"); setTimeout(renderJobs, 1500); }
+      catch (e) { toast(e.message); }
+    }, { yes: "Stop everything" }); }, 0);
     if (!jobs || !jobs.length) { setMain(html + "<div class=\"empty\">No jobs yet.</div>"); $("#jobs-refresh").onclick = renderJobs; return; }
     html += "<div class=\"jobs\">" + jobs.map((j) => "<details class=\"job\" data-id=\"" + esc(j.job_id) + "\"" + (open.has(j.job_id) ? " open" : "") + "><summary>" +
       "<span class=\"job-name\">" + esc(JOB_LABEL[j.action] || j.action) + "</span>" + jobChip(j.state) +
@@ -1860,9 +2241,10 @@
         : "Chat with Claude Code about <b>" + esc(state.chatScope) + "</b>. It knows the episode folder and its stage.") + "</div>";
     } else {
       log.innerHTML = msgs.map((m, k) => {
-        const role = m.role === "assistant" || m.role === "error" ? m.role : "user";
+        const role = m.role === "assistant" || m.role === "error" || m.role === "stopped" ? m.role : "user";
         let body = role === "assistant" ? md(m.text) : esc(m.text);
         if (role === "error") body = "<strong>Claude Code failed.</strong>\n" + esc(m.text);
+        if (role === "stopped") body = "⏹ " + esc(m.text);
         let confirm = "";
         if (m.confirm && m.confirm.label) {
           const live = k === lastIdx && !running;
@@ -1877,6 +2259,11 @@
     $("#fab-dot").hidden = !running;
     $("#chat-send").disabled = running;
     $("#chat-send").textContent = running ? "Wait…" : "Send";
+    const cs = $("#chat-stop");
+    if (cs) cs.onclick = (ev) => confirmInline(ev.currentTarget, "Stop Claude now? What it already wrote or made stays.", async () => {
+      try { await POST("/api/chat/" + encodeURIComponent(state.chatScope) + "/stop", {}); toast("Stopped.", "ok"); }
+      catch (e) { toast(e.message); }
+    }, { yes: "Stop" });
     $$("[data-confirm]", log).forEach((b) => {
       b.onclick = () => { b.disabled = true; sendChat(state.chatScope, "CONFIRMED: " + b.dataset.confirm); };
     });
@@ -1940,6 +2327,24 @@
     bindChat();
     state.chatScope = null;
     window.addEventListener("hashchange", route);
+    document.addEventListener("click", (ev) => {
+      const es = ev.target.closest && ev.target.closest("[data-ep-stop]");
+      if (es) {
+        ev.preventDefault();
+        confirmInline(es, "Stop Claude and any job on this episode now? What is already made stays.", async () => {
+          try { await POST("/api/episode/" + encodeURIComponent(es.dataset.epStop) + "/stop", {}); toast("Stopped.", "ok"); setTimeout(() => route(), 1500); }
+          catch (e) { toast(e.message); }
+        }, { yes: "Stop" });
+        return;
+      }
+      const b = ev.target.closest && ev.target.closest("[data-job-stop]");
+      if (!b) return;
+      ev.preventDefault();
+      confirmInline(b, "Stop this job? Paid renders it already started are kept and collected next time, not paid again.", async () => {
+        try { await POST("/api/jobs/" + encodeURIComponent(b.dataset.jobStop) + "/stop", {}); toast("Stopping…", "ok"); setTimeout(() => route(), 1500); }
+        catch (e) { toast(e.message); }
+      }, { yes: "Stop" });
+    });
     GET("/api/channel").then((c) => {
       if (c.hub && !/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {      // opened from another device: the home page is on the same address
         try { const u = new URL(c.hub); u.hostname = location.hostname; c.hub = u.origin; } catch (e) {}

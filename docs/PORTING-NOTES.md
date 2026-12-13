@@ -24,5 +24,6 @@ Known gaps:
   A channel without a source list uses Claude's research written to `topics/shortlist.json`.
 - `tools/script_len.py` learns the speaking rate from earlier episodes and starts from a Malayalam default; the first
   episodes in another language may be mis-estimated until a few have been voiced.
-- The shared prompt rules in `tools/art_style.py` include "respectful and devotional" and "never show a deity idol".
+- Channel content never lives in the engine: picture rules are each channel's `brand/picture.json`; music, sounds, end
+  credit, end card and storytelling guide are only read from the channel's own `brand/` (`tools/_paths.own()`).
 - Caption font default is Latin; other scripts need a font in the channel's `brand/fonts/`.

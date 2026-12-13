@@ -13,7 +13,15 @@ from the repository root.
 
 - Follow the channel's storytelling guide (CHANNEL.md names it). Write natively in the channel's language.
 - `vo.txt`: one line per scene. `[audio tags]` in square brackets direct the read and are not spoken.
-  A character's own line may start with `@NAME:` and be voiced by another voice listed in `voices.json`.
+  A character's own line starts with `@NAME:` and is read by that character's voice (below).
+- **Character voices.** Every `@NAME:` needs a voice that fits who speaks (age, gender, mood): a woman's line never
+  falls back to a man's narrator voice. In `voices.json` map each name to a role of this channel's cast
+  (`python reel.py voices cast`), e.g. `{"SREEJITH": "YOUNG_MAN", "FATHIMA": "YOUNG_WOMAN"}`, or to a voice id. No
+  role fits: `python reel.py voices find --gender female --age young --words "warm, calm"` (free), pick one, and add
+  it: `python reel.py voices cast set YOUNG_WOMAN <id> --for "women 20-35"`. Voices need not be labelled with the
+  channel's language: ElevenLabs speaks the narration's language with any voice (owner, 12 Dec 2026); ones verified
+  in it come first. Prefer the owner's approved cast voices; a new one stays unapproved until the owner listens on
+  the Voice and build tab. Then `python reel.py voices fill <episode>` must list a voice for every name.
 - `SCRIPT.md`: the scene table for the owner (number, time, narration, English, picture, fact references).
 - `caption.txt` and `first-comment.txt` (sources; say the art is AI-made when it is).
 - `auto-reply.json`, only when CHANNEL.md has **Comment replies** on, or the owner asks for it (see "Comment replies"
@@ -30,8 +38,11 @@ from the repository root.
   | `vo`, `en` | the narration line and its English meaning |
   | `prompt` | what is in the frame: who (by the names in `characters.txt`, with "reference sheet"), doing what, where, time of day. Style words are added by the tool: leave them out |
   | `motion` | what moves and how the camera moves, one line |
-  | `sfx` | real sounds the frame implies: `[{"id", "query", "at", "dur", "gain"}]`, or `"lib": "<name>"` for the sound library |
+  | `sfx` | real sounds the frame implies: `[{"id", "query", "at", "dur", "gain"}]`, or `"lib": "<name>"` for the channel's own sound library (`brand/sounds/`) |
   | `seconds` | optional clip length for coded styles (default 10) |
+
+- `storyboard/music.json`: the music bed this story wants (see "Background music" below): `{"bed": "<name>"}` from
+  `python reel.py music list`, or `{"query": "<English search words>", "mood": "<a few words>"}` to find a new one.
 
 - Image styles: `storyboard/characters.txt` describes the whole cast in one paragraph; the tool makes the sheet and
   passes it to every frame whose prompt says "reference sheet". A scene with no cast member (a landscape, a crowd)
@@ -55,21 +66,32 @@ python reel.py vo_elevenlabs <ep>    # narration + word timings
 python reel.py build_story <ep>      # clips timed to the narration, music bed, effects, mix
 python reel.py check_mix <ep>        # must say PASS
 python reel.py fast_render <ep>      # captions burned in, final -vN-ig.mp4, video review set to pending
+python reel.py check_sync <ep>       # must say PASS: sound and picture line up (below)
 ```
+
+- **Sync check.** `check_sync` holds every render to its build: render newer than the build and the build newer
+  than the voice; each `@NAME:` recorded with the voice it is mapped to; one audio and one video stream of the same
+  length; the recorded voice found in the render with under 45 ms offset and no drift; the picture within one frame
+  of `assets/bg.mp4`; every narration line spoken while its own scene is on screen; captions inside the voice. It
+  also writes `data/sync-sheet.jpg` (a frame from each scene with the English of its line): look at it, and fix any
+  scene whose picture does not show what its line says. The dashboard's produce and render jobs run it and fail
+  when it fails; never send a video for review that has not passed.
 
 - **Sound.** Effects are real recordings, sparse, each caused by something on screen. A sound with no free
   recording is skipped and listed in the log; a channel can add its own recordings to `brand/sounds/`.
-- **Music.** A calm bed that never competes with the voice. Default: the shared tanpura drone (CC0). An episode can
-  carry its own `assets/sfx/music.mp3` with its credit in `data/music.json`.
+- **Music.** A bed that never competes with the voice, always from this channel's own library or the web (there
+  is no shared bed). `build_story` picks it when the episode has none yet (`music auto`, below) and writes
+  `assets/sfx/music.mp3` + `data/music.json`.
 - **Mix rule (measured).** During speech the bed sits at least 15 LU under the voice; with nobody talking the music
   stays at or below -30 LUFS.
 - **Captions.** Font, size and the highlighted spoken word come from the channel's `settings.json` → `captions`.
-- **End credit.** If the channel has `brand/endcredit/assets/audio/vo.mp3` (a recorded "follow" line), it is added
+- **End credit.** If this channel has its own `brand/endcredit/assets/audio/vo.mp3` (a recorded "follow" line), it is added
   to every reel unless `topic.json` has `"end_credit": false`.
 
 ## 5. Review and posting
 
-- Stop after the render. The owner reviews the video in the dashboard.
+- Stop after the render. The owner reviews the video in the dashboard or on Telegram and picks **Approve & post**
+  (publishes now) or **Approve only** (waits for the Publish tab or the daily posting job).
 - After approval: `python reel.py make_post_kit <ep> <file>` writes `ready-to-post/<ep>/`. Publishing is the
   owner's button or the daily job, never yours.
 
@@ -86,22 +108,38 @@ A new render never replaces an old one: it gets the next `-vN`.
 
 ## Background music
 
-- The channel keeps a small library of music beds (`python reel.py music list`): each has a mood line. Before the
-  build, choose the bed whose mood fits this story and set it with `python reel.py music use <episode> <name>`.
-  Do not use the same bed for more than two episodes in a row. The owner can change it on the Voice and build tab.
+- Every bed belongs to one channel: `channels/<slug>/brand/music/` (`python reel.py music list`), each with a mood
+  line. One channel's music is never used for another channel, and there is no shared default (owner, 12 Dec 2026).
+- With the storyboard, write `storyboard/music.json`: the library bed whose mood fits this story, or search words for
+  a new one that suits the theme. Do not use the same bed for more than two episodes in a row.
+- `build_story` runs `python reel.py music auto <episode>` when the episode has no bed yet: the named bed, else the
+  library bed that fits best (least used first), else it searches the web with the words, downloads the first clean
+  recording into the channel's library and uses it. Music is never generated. With nothing found the reel is built
+  without music and the build says so. The owner can change the bed on the Voice and build tab (`music use`).
 - Only CC0, CC BY and public-domain music. A credit does not make copyrighted music usable; a film or label song
   can only be added by the owner inside the Instagram app from its own music library, when posting by hand.
-- The bed's credit (`data/music.json`) goes into the first comment.
+- If `check_mix` says NEEDS FIX, set `"gain"` in the episode's `data/music.json` to its suggested factor (1 = normal)
+  and build again; a bed that is always too loud can carry `"gain"` in `library.json`.
+- The bed's credit (`data/music.json`) goes into the first comment; `music use` and `music auto` add it there.
 - New beds: `python reel.py music find "<words>"`, then `music add`. It scans each file for dropouts, because a
   drone that stops usually means someone is talking in the recording. Melodic pieces have natural pauses; add those
   with `--keep` only after the owner has listened to them.
 
 ## Comment replies
 
-Someone comments a keyword under the reel and gets a public reply and a private message with a resource. The engine
-does not send anything: an outside comment-to-message tool does (it holds Meta's approval for messaging). Claude
-writes the texts, the dashboard shows them on the Post tab with copy buttons, the owner pastes them into the tool
-after posting.
+Someone comments a keyword under the reel and gets a public reply and a private message with a resource. The
+engine sends both itself when the channel's **Comment replies** switch is on (Tracking page; `settings.json` →
+`comments`): `tools/ig_comments.py` checks the reels posted in the last 14 days every 5 minutes, replies under each
+keyword comment with the next of `public_replies`, and sends `resource_message` + `resource_link` as Instagram's
+private reply to that comment (one per person per reel; Instagram allows it within 7 days of the comment). Private
+messages need the messaging permission on the token and, for people without a role on the Meta app, Meta's Advanced
+Access (home page → Instagram token, last step); until then the public replies go out, the messages wait and are tried
+again daily, and Telegram says why once a day. The owner can type or change an episode's keyword and texts on its Post tab (keyword, up to three public replies,
+message, link), and keep **channel keywords** on the Tracking page (`settings.json` → `comments.keywords`): they work
+on every reel of the last 14 days, after the reel's own keyword, for things the channel offers all the time.
+Follow-first (`follow_message`, `follow_button`) needs live webhooks
+and is not done by the engine: everyone who comments the keyword gets the resource. With the switch off, the owner
+can still paste the texts into an outside tool from the Post tab's copy buttons.
 
 `CHANNEL.md` (Posting) says whether the channel uses this, whether people must follow first, and what the resource
 is. When it is on, write `auto-reply.json` in the episode folder together with the caption:

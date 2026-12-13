@@ -24,10 +24,10 @@ rules in CLAUDE.md (confirmations, never delete, never read keys), which nothing
   (`docs/TOPICS.md`, "Source list"), so the **Find topics** button fetches from this channel's own sources.
 - **Never cover:** ASK (subjects, angles, controversies to stay out of)
 - **Length:** up to about 100 seconds unless the owner says otherwise.
-- **How a story is told:** ASK. If the language is Malayalam, `brand/STORYTELLING-ML.md` and the reference script
-  `brand/examples/e013-malikappuram-vo.txt` are the guide. For another language, Claude writes
-  `brand/STORYTELLING.md` in this channel folder during setup (voice of the teller, sentence shape, what a first line
-  and a last line do, how characters speak), shows it to the owner, and follows it from then on.
+- **How a story is told:** ASK. Claude writes `brand/STORYTELLING.md` in this channel folder during setup, for this
+  channel's language and kind of story (voice of the teller, sentence shape, what a first line and a last line do, how
+  characters speak), shows it to the owner, and follows it from then on. There is no shared guide; another channel's
+  guide is never used.
 - **Closing:** ASK (a spoken "follow" line recorded once, a closing question, or nothing)
 
 ## Voice

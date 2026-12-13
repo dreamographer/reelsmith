@@ -1,0 +1,266 @@
+"""Voices for characters: search ElevenLabs' Voice Library, keep this channel's cast, fill an episode's voices.json.
+
+usage: python reel.py voices find [--gender female] [--age young|middle_aged|old] [--words "warm grandmother"]
+                                  [--lang ml] [--accent indian] [--use narrative_story] [--n 15] [--json]
+       python reel.py voices mine [--words "..."]          voices already in this ElevenLabs account
+       python reel.py voices cast [--json]                 this channel's cast (channels/<slug>/brand/voices.json)
+       python reel.py voices cast set <ROLE> <voice_id> --for "who this voice plays"
+       python reel.py voices cast remove <ROLE>
+       python reel.py voices fill <episode>                 map every @NAME: in vo.txt to a voice (writes voices.json)
+
+Searching and listing are free: no speech is generated, no credits are spent. The preview link is ElevenLabs' own
+sample, usually English.
+
+Language (owner, 12 Dec 2026): a voice does not have to be labelled with the channel's language. ElevenLabs' v3/v4
+models speak the narration's language with any voice, so `find` searches every language unless --lang is given; the
+"speaks" column shows the languages ElevenLabs has verified for that voice, which is a hint, not a rule.
+
+Cast (one per channel, never shared): channels/<slug>/brand/voices.json
+    {"OLD_WOMAN": {"id": "...", "name": "...", "for": "grandmothers, elderly women", "labels": {...},
+                   "preview_url": "...", "approved": false, "added": "2026-12-12"}, ...}
+A role is a kind of voice (OLD_WOMAN, YOUNG_MAN, CHILD) or a character who comes back (ALLO). The owner marks a voice
+approved after listening (dashboard, Voice and build tab); Claude adds voices with approved false.
+
+An episode's voices.json maps each character to a cast role or a voice id:  {"SREEJITH": "YOUNG_MAN", "AMMA": "OLD_WOMAN"}
+tools/vo_elevenlabs.py reads a role through the cast; a character with no entry whose name is a cast role (ALLO) uses
+that role's voice; anything else falls back to the narrator.
+
+Library voices with their own price per character are left out (they bill more than the plan). On the Free plan
+ElevenLabs refuses library voices in speech; paid plans use them directly by id.
+The API key comes from .env (ELEVENLABS_API_KEY), never from code or arguments.
+"""
+import argparse
+import datetime
+import json
+import re
+import sys
+
+from _paths import CHANNEL as ROOT, HAS_CHANNEL, channel_info, episode, load_env
+
+ROLE_RE = re.compile(r"^[A-Z0-9_]{2,30}$")
+ID_RE = re.compile(r"^[A-Za-z0-9]{10,40}$")
+SPEAKER = re.compile(r"^@([A-Za-z0-9_ -]+):")
+
+
+def client():
+    load_env()
+    from elevenlabs import ElevenLabs
+    return ElevenLabs()
+
+
+def cast_path():
+    if not HAS_CHANNEL:
+        sys.exit("choose a channel first: python reel.py use <slug>")
+    return ROOT / "brand" / "voices.json"
+
+
+def read_cast():
+    p = cast_path()
+    try:
+        d = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except ValueError:
+        d = {}
+    return {k.upper(): v for k, v in d.items() if isinstance(v, dict) and v.get("id")}
+
+
+def write_cast(cast):
+    p = cast_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(cast, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+
+def langs(v):
+    out = []
+    for x in getattr(v, "verified_languages", None) or []:
+        code = getattr(x, "language", None) or (x.get("language") if isinstance(x, dict) else None)
+        if code and code not in out:
+            out.append(code)
+    if getattr(v, "language", None) and v.language not in out:
+        out.insert(0, v.language)
+    return out
+
+
+def row(v):
+    return {"id": v.voice_id, "name": v.name, "gender": getattr(v, "gender", None), "age": getattr(v, "age", None),
+            "accent": getattr(v, "accent", None), "use_case": getattr(v, "use_case", None), "speaks": langs(v),
+            "description": (getattr(v, "description", None) or "")[:200], "preview_url": getattr(v, "preview_url", None),
+            "used_1y": getattr(v, "usage_character_count_1y", None) or 0}
+
+
+def find(a):
+    kw = {"page_size": min(max(a.n * 2, 10), 100), "include_custom_rates": False, "sort": "usage_character_count_1y"}
+    for k, v in (("gender", a.gender), ("age", a.age), ("accent", a.accent), ("language", a.lang), ("search", a.words),
+                 ("use_cases", a.use)):
+        if v:
+            kw[k] = v
+    res = client().voices.get_shared(**kw)
+    rows = [row(v) for v in (res.voices or []) if (getattr(v, "rate", None) or 1) <= 1 and not getattr(v, "fiat_rate", None)]
+    pref = channel_info().get("language_code")
+    if pref and not a.lang:   # voices verified in the channel's language first, the rest keep their order
+        rows.sort(key=lambda r: pref not in r["speaks"])
+    return rows[:a.n]
+
+
+def mine(words):
+    res = client().voices.search(search=words or None, page_size=100)
+    out = []
+    for v in res.voices or []:
+        lab = v.labels or {}
+        out.append({"id": v.voice_id, "name": v.name, "gender": lab.get("gender"), "age": lab.get("age"),
+                    "accent": lab.get("accent"), "use_case": lab.get("use_case") or lab.get("use case"),
+                    "speaks": langs(v),
+                    "description": (v.description or "")[:200], "preview_url": v.preview_url, "category": v.category})
+    return out
+
+
+def lookup(vid):
+    """Name, labels and preview of a voice in the account or the Voice Library."""
+    from elevenlabs.core.api_error import ApiError
+    c = client()
+    try:
+        v = c.voices.get(vid)
+        lab = v.labels or {}
+        return {"name": v.name, "labels": {k: lab[k] for k in ("gender", "age", "accent") if lab.get(k)},
+                "preview_url": v.preview_url, "in_account": True}
+    except ApiError as e:
+        if e.status_code not in (400, 404):
+            raise
+    for kw in ({"search": vid}, {"search": vid, "page_size": 100}):
+        for v in c.voices.get_shared(**kw).voices or []:
+            if v.voice_id == vid:
+                r = row(v)
+                return {"name": r["name"], "labels": {k: r[k] for k in ("gender", "age", "accent") if r[k]},
+                        "speaks": r["speaks"], "preview_url": r["preview_url"], "in_account": False}
+    return None
+
+
+def speakers(ep):
+    f = ep / "vo.txt"
+    names = []
+    for line in (f.read_text(encoding="utf-8").splitlines() if f.exists() else []):
+        m = SPEAKER.match(line.strip())
+        if m and m.group(1).strip().upper() not in names:
+            names.append(m.group(1).strip().upper())
+    return names
+
+
+def resolve(ep, cast=None):
+    """{NAME: {"voice": id or None, "role": role or None}} for every @NAME: speaker in the episode."""
+    cast = read_cast() if cast is None else cast
+    try:
+        m = {k.upper(): str(v) for k, v in json.loads((ep / "voices.json").read_text(encoding="utf-8")).items()}
+    except (OSError, ValueError):
+        m = {}
+    out = {}
+    for name in speakers(ep):
+        val = m.get(name)
+        if val and val.upper() in cast:
+            out[name] = {"role": val.upper(), "voice": cast[val.upper()]["id"]}
+        elif val and ID_RE.match(val):
+            out[name] = {"role": None, "voice": val}
+        elif name in cast:
+            out[name] = {"role": name, "voice": cast[name]["id"]}
+        else:
+            out[name] = {"role": None, "voice": None}
+    return out
+
+
+def show(rows, as_json):
+    if as_json:
+        print(json.dumps(rows, ensure_ascii=False))
+        return
+    for i, r in enumerate(rows, 1):
+        print(f"{i:2}. {r['id']}  {r['name'][:40]:40} {r.get('gender') or '':7} {r.get('age') or '':12} "
+              f"{r.get('accent') or '':12} speaks: {','.join((r.get('speaks') or [])[:6]) or '?'}\n"
+              f"      {r.get('description') or ''}\n      preview: {r.get('preview_url') or '-'}")
+    if not rows:
+        print("no voices found: use fewer filters or other words")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["find", "mine", "cast", "fill"])
+    ap.add_argument("args", nargs="*")
+    ap.add_argument("--gender")
+    ap.add_argument("--age")
+    ap.add_argument("--accent")
+    ap.add_argument("--lang", help="only voices labelled with this language (default: every language)")
+    ap.add_argument("--use", help="use case, e.g. narrative_story, characters_animation, conversational")
+    ap.add_argument("--words")
+    ap.add_argument("--n", type=int, default=15)
+    ap.add_argument("--for", dest="for_", default="")
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args()
+    if a.cmd == "find":
+        show(find(a), a.json)
+        return
+    if a.cmd == "mine":
+        show(mine(a.words), a.json)
+        return
+    if a.cmd == "fill":
+        if not a.args:
+            sys.exit("usage: voices fill <episode>")
+        ep = episode(a.args[0])
+        res = resolve(ep)
+        if not res:
+            print(f"{ep.name}: no @NAME: lines in vo.txt; the narrator reads everything")
+            return
+        cast = read_cast()
+        m = {}
+        try:
+            m = {k.upper(): v for k, v in json.loads((ep / "voices.json").read_text(encoding="utf-8")).items()}
+        except (OSError, ValueError):
+            pass
+        for name, r in res.items():
+            if r["voice"] and name not in m:
+                m[name] = r["role"] or r["voice"]
+        (ep / "voices.json").write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        missing = [n for n, r in res.items() if not r["voice"]]
+        for name, r in res.items():
+            print(f"  {name:16} " + (f"{r['role'] or '-':14} {r['voice']}  {cast.get(r['role'] or '', {}).get('name', '')}"
+                                     if r["voice"] else "NO VOICE: the narrator would read it"))
+        if missing:
+            print("give each a voice: a cast role in voices.json (`voices cast`), or find one (`voices find`) and add it "
+                  "(`voices cast set ROLE <id> --for \"...\"`)")
+            sys.exit(1)
+        return
+    # cast
+    cast = read_cast()
+    if not a.args:
+        if a.json:
+            print(json.dumps(cast, ensure_ascii=False))
+            return
+        for role, v in cast.items():
+            print(f"{role:16} {v['id']}  {v.get('name', '')[:36]:36} {'approved' if v.get('approved') else 'not approved'}"
+                  f"\n{'':16} plays: {v.get('for', '')}\n{'':16} preview: {v.get('preview_url') or '-'}")
+        if not cast:
+            print("no cast yet: find voices with `voices find`, add with `voices cast set ROLE <id> --for \"...\"`")
+        return
+    if a.args[0] == "set" and len(a.args) == 3:
+        role, vid = a.args[1].upper(), a.args[2]
+        if not ROLE_RE.match(role) or not ID_RE.match(vid):
+            sys.exit("ROLE is letters, digits and _ (e.g. OLD_WOMAN); a voice id is letters and digits")
+        info = lookup(vid)
+        if not info:
+            sys.exit(f"no voice {vid} in this account or the Voice Library")
+        old = cast.get(role, {})
+        cast[role] = {"id": vid, "name": info["name"], "for": a.for_ or old.get("for", ""), "labels": info.get("labels", {}),
+                      "speaks": info.get("speaks", []), "preview_url": info.get("preview_url"),
+                      "approved": bool(old.get("approved")) and old.get("id") == vid,
+                      "added": datetime.date.today().isoformat()}
+        write_cast(cast)
+        print(json.dumps({"ok": True, "role": role, **cast[role]}, ensure_ascii=False) if a.json
+              else f"{role}: {info['name']} ({vid}) added to the cast; the owner approves it after listening")
+        return
+    if a.args[0] == "remove" and len(a.args) == 2:
+        role = a.args[1].upper()
+        if cast.pop(role, None) is None:
+            sys.exit(f"no role {role} in the cast")
+        write_cast(cast)
+        print(f"{role} removed from the cast")
+        return
+    sys.exit("usage: voices cast | voices cast set <ROLE> <voice_id> --for \"...\" | voices cast remove <ROLE>")
+
+
+if __name__ == "__main__":
+    main()

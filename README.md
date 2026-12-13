@@ -71,7 +71,7 @@ Details and rules: `brand/ART-STYLE.md`.
 | `reel.py` | command line (`python reel.py` prints the help) |
 | `dashboard/` | a channel's dashboard |
 | `tools/` | the pipeline scripts |
-| `brand/` | shared guides, fonts, music, examples, style samples |
+| `brand/` | shared art-style guide, fonts, drawing examples, style samples (music and storytelling guides live in each channel) |
 | `channel-template/` | what a new channel starts from |
 | `channels/<slug>/` | your channels: settings, keys, topics, episodes. **Not in git** |
 | `docs/` | `PRODUCTION.md` (making an episode), `TOPICS.md` (finding and scoring topics) |
@@ -80,10 +80,11 @@ Details and rules: `brand/ART-STYLE.md`.
 ## Things to know
 
 - **One copy of a channel at a time.** Two running copies would both pick topics and could both post.
-- **Nothing is hard-deleted.** Removed files go to the channel's `.trash/`.
+- **Nothing is hard-deleted while you work.** Removed files go to the channel's `.trash/`. Once an episode is posted, its videos, audio and pictures (and its trash) are deleted for good; the script, caption, sources and numbers stay.
 - **Schedules use this computer's clock**, and the app must be running at those times.
 - Built and used on macOS. The Windows and Linux paths are written to be portable but have not been run there yet;
   see `docs/PORTING-NOTES.md`.
 - Bundled skills in `.claude/skills/` come from other authors (`skills-lock.json` lists two of the sources). Check
   their licences before sharing this repository outside your team.
-- Fonts in `brand/fonts/` are open-licence fonts; the music bed is CC0 (`brand/music/README.md`).
+- Fonts in `brand/fonts/` are open-licence fonts. Music beds live in each channel's `brand/music/` with their
+  credits (`credits.txt`); there is no shared music.

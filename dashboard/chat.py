@@ -33,6 +33,13 @@ def now_iso():
     return datetime.now(IST).isoformat(timespec="seconds")
 
 
+# Every Claude run (dashboard chat, daily runner, full automation, setup) uses this one model and nothing else (owner,
+# 12 Dec 2026): the main run, its subagents and Claude Code's background helper model are all pinned to it.
+MODEL = "claude-opus-5-5"
+MODEL_ENV = {"ANTHROPIC_MODEL": MODEL, "ANTHROPIC_DEFAULT_OPUS_MODEL": MODEL, "ANTHROPIC_DEFAULT_SONNET_MODEL": MODEL,
+             "ANTHROPIC_DEFAULT_HAIKU_MODEL": MODEL, "CLAUDE_CODE_SUBAGENT_MODEL": MODEL}
+
+
 def claude_bin():
     return shutil.which("claude") or "claude"
 
@@ -42,6 +49,37 @@ def write_json_atomic(path, data):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
     os.replace(tmp, path)
+
+
+def kill_tree(pid, grace=5.0):
+    """Stop a process and everything it started (owner, 10 Dec 2026: a Stop button for Claude runs and jobs). Runs and
+    jobs start in their own process group, so the whole group goes: Claude, the tools it ran, ffmpeg, the browser."""
+    if not pid:
+        return False
+    if os.name == "nt":
+        r = subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+        return r.returncode == 0
+    import signal
+    try:
+        pg = os.getpgid(pid)
+    except OSError:
+        return False
+    try:
+        os.killpg(pg, signal.SIGTERM)
+    except OSError:
+        return False
+    end = time.time() + grace
+    while time.time() < end:
+        try:
+            os.killpg(pg, 0)
+        except OSError:
+            return True
+        time.sleep(0.2)
+    try:
+        os.killpg(pg, signal.SIGKILL)
+    except OSError:
+        pass
+    return True
 
 
 def tail(text, n=40):
@@ -58,6 +96,7 @@ class ChatManager:
         self.system_file = os.path.join(root, "dashboard", "chat-system.md")
         self.lock = threading.Lock()
         self.running = set()
+        self.stopped = set()          # scopes the owner stopped: their run ends with a "stopped" note, not an error
         self._recover()
 
     # ---------- storage ----------
@@ -110,6 +149,19 @@ class ChatManager:
                 os.replace(p, os.path.join(self.dir, f"{scope}-{ts}.json"))
             return True
 
+    def stop(self, scope):
+        """The owner's Stop button: end this scope's Claude run now. Work it already saved stays."""
+        with self.lock:
+            if scope not in self.running:
+                return False
+            self.stopped.add(scope)
+        try:
+            with open(os.path.join(self._rundir(scope), "meta.json"), encoding="utf-8") as f:
+                pid = int(json.load(f).get("pid") or 0)
+        except (OSError, ValueError):
+            pid = 0
+        return kill_tree(pid)
+
     def send(self, scope, message, context_line, display=None):
         """Start a background run. Returns False if this scope is already running.
         display: what the chat shows as the user's line when the real message is a long instruction."""
@@ -126,7 +178,7 @@ class ChatManager:
 
     # ---------- runner ----------
     def _cmd(self, prompt, session_id, resume, system_mode):
-        cmd = [claude_bin(), "-p", prompt, "--output-format", "json", "--permission-mode", "dontAsk"]
+        cmd = [claude_bin(), "-p", prompt, "--model", MODEL, "--output-format", "json", "--permission-mode", "dontAsk"]
         cmd += ["--resume", session_id] if resume else ["--session-id", session_id]
         if system_mode == "file":
             cmd += ["--append-system-prompt-file", self.system_file]
@@ -134,7 +186,24 @@ class ChatManager:
             with open(self.system_file, encoding="utf-8") as f:
                 cmd += ["--append-system-prompt", f.read()]
         cmd += ["--allowedTools", ",".join(ALLOWED_TOOLS)]
+        cmd += ["--settings", json.dumps(self.isolation())]
         return cmd
+
+    def isolation(self):
+        """Keep each channel's chat to its own context (owner, 8 Dec 2026). Claude Code would otherwise load every
+        CLAUDE.md above the Reelsmith folder (on this machine: another project's brand rules) and share one memory
+        folder across all channels, since every chat runs in the same folder. Channel knowledge lives in the channel's
+        own files (CHANNEL.md, topics/LEARNINGS.json) instead."""
+        excl, d = [], os.path.dirname(os.path.abspath(self.root))
+        while True:
+            excl += [os.path.join(d, "CLAUDE.md"), os.path.join(d, "CLAUDE.local.md"), os.path.join(d, ".claude", "CLAUDE.md")]
+            up = os.path.dirname(d)
+            if up == d:
+                break
+            d = up
+        mine = os.path.join(os.path.expanduser("~"), ".claude", "CLAUDE.md")    # the owner's own preferences stay
+        return {"claudeMdExcludes": [p for p in excl if p != mine], "autoMemoryEnabled": False,
+                "model": MODEL, "env": dict(MODEL_ENV)}
 
     def _rundir(self, scope):
         return os.path.join(self.dir, f"{scope}.run")
@@ -170,7 +239,8 @@ class ChatManager:
         out = open(os.path.join(rd, "out"), "w", encoding="utf-8")
         err = open(os.path.join(rd, "err"), "w", encoding="utf-8")
         try:
-            proc = subprocess.Popen(cmd, cwd=self.root, env=self.env, stdout=out, stderr=err,
+            env = dict(self.env if self.env is not None else os.environ, **MODEL_ENV)   # one model only (MODEL above)
+            proc = subprocess.Popen(cmd, cwd=self.root, env=env, stdout=out, stderr=err,
                                     stdin=subprocess.DEVNULL, text=True, start_new_session=True)
         finally:
             out.close()
@@ -226,6 +296,19 @@ class ChatManager:
             pass
 
     def _ingest(self, scope, rc, stdout, stderr, session_id):
+        with self.lock:
+            stopped = scope in self.stopped
+            self.stopped.discard(scope)
+        if stopped:
+            # a run killed before its first save leaves no conversation to resume: the next message starts a new one
+            with self.lock:
+                d = self._load(scope)
+                if not d.get("session_started"):
+                    d["session_id"] = None
+                self._save(scope, d)
+            self._append(scope, {"role": "stopped", "text": "Stopped by you. What Claude had already written or made stays; "
+                                 "send a new message to carry on or to do something else.", "at": now_iso(), "confirm": None})
+            return
         if rc == "timeout":
             self._append(scope, {"role": "error", "text": "Claude Code timed out after 45 minutes.", "at": now_iso(), "confirm": None})
             return

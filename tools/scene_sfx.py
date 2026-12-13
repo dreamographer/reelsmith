@@ -1,6 +1,5 @@
-"""Scene sound effects for purana episodes (founder, 17 Nov 2026): every sound matches what is on screen
-(a tiger roars when the tiger appears, pilgrims chant "Swamiye Saranam Ayyappa" over the pilgrims, the river runs
-under the river scene).
+"""Scene sound effects for any channel's episode (founder, 17 Nov 2026): every sound matches what is on screen
+(an animal call when the animal appears, a crowd over the crowd, the river runs under the river scene).
 
 usage: python tools/scene_sfx.py eNNN-slug [--refetch ID,ID]
 
@@ -8,10 +7,10 @@ Reads storyboard/scenes.json; each scene may have
   "sfx": [{"id": "s10-roar", "query": "tiger roar", "gen": "deep tiger roar, close, echo in a courtyard",
            "at": 0.8, "dur": 4, "gain": 0.7, "gen_only": false}]
   - query: searched on Openverse (Freesound CC0/CC-BY, free) first; the first clip at least half as long as dur wins
-  - lib:   name of a clip in the shared library brand/sounds/ (index.json), used first (e.g. a chant we recorded)
+  - lib:   name of a clip in this channel's own library channels/<slug>/brand/sounds/ (index.json), used first (e.g. a chant we recorded)
   - commons: optional Wikimedia Commons search words (defaults to query) when Openverse has nothing
   WEB RECORDINGS ONLY (founder, 17 Nov 2026): never generate sounds. If no licensed clip exists, the effect is
-  skipped and reported; culture-specific ones (a "Swamiye Saranam Ayyappa" chant) go in brand/sounds/ once.
+  skipped and reported; culture-specific ones (a chant, a local call) go in the channel's brand/sounds/ once.
   - at:    seconds after the scene starts; dur: seconds used; gain: 0.1-1.0 level in the bed (before ducking)
 Writes assets/sfx/<id>.mp3 (peak-normalised), appends credits (CC0/CC-BY/PD only) to assets/sfx/credits.txt, and records
 "file" and "source" on each entry in scenes.json. Existing files are kept (re-runs cost nothing).
@@ -24,7 +23,7 @@ import re
 import subprocess
 import sys
 
-from _paths import CHANNEL as TOP, ENGINE, PY, brand, exe
+from _paths import CHANNEL as TOP, ENGINE, PY, exe, own
 
 OV = ENGINE / ".claude/skills/openverse-sfx/scripts"
 
@@ -50,13 +49,13 @@ def openverse(query, dur, dest, credits):
 
 
 def library(name, dest):
-    idx = brand("sounds/index.json")
+    idx = own("sounds/index.json")
     if not name or not idx.exists():
         return None
     for e in json.loads(idx.read_text()):
-        if e.get("name") == name and brand("sounds/" + e["file"]).exists():
+        if e.get("name") == name and own("sounds/" + e["file"]).exists():
             raw = dest.with_suffix(".raw.mp3")
-            raw.write_bytes(brand("sounds/" + e["file"]).read_bytes())
+            raw.write_bytes(own("sounds/" + e["file"]).read_bytes())
             return raw, f"library: {e['file']} ({e.get('credit', 'own recording')})"
     return None
 
@@ -65,7 +64,7 @@ def commons(query, dur, dest, credits):
     """Wikimedia Commons audio with a free licence (CC0 / CC-BY / CC-BY-SA / public domain)."""
     import urllib.parse
     import urllib.request
-    ua = {"User-Agent": "hindu-puranam-sfx/0.2 (sound search)"}
+    ua = {"User-Agent": "reelsmith-sfx/0.2 (sound search)"}
 
     def get(params):
         u = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(dict(params, format="json"))

@@ -30,6 +30,7 @@ panel of a channel dashboard (which starts you in this folder with a context lin
 | `tools/` | the pipeline scripts. `_paths.py` decides which channel a command works on. `guides.py` holds the setup steps for every key and tool |
 | `brand/` | shared engine assets only: `ART-STYLE.md`, fonts, drawing examples, style samples. No music, sounds, storytelling guide or other channel content |
 | `channel-template/` | what a new channel starts from |
+| `deploy/` | the always-on server: its system service and the updater that pulls `main` from GitHub when idle (`deploy/README.md`). Engine fixes reach the server only by commit and push |
 | `channels/<slug>/` | one channel. **Not in git.** See below |
 | `.env` | shared keys. **Never read, print, search or copy it.** `.env.example` lists what goes in it |
 | `.venv/`, `.cache/` | Python environment, logs, map tiles. Do not edit |

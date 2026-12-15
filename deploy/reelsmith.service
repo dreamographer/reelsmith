@@ -1,0 +1,19 @@
+[Unit]
+Description=Reelsmith (home page and channel dashboards)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=ashwinkv
+WorkingDirectory=/home/ashwinkv/reelsmith
+Environment=HOME=/home/ashwinkv
+Environment=PATH=/home/ashwinkv/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONUTF8=1
+ExecStart=/usr/bin/python3 start.py --lan --no-browser
+Restart=always
+RestartSec=10
+KillMode=control-group
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

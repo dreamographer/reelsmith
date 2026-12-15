@@ -1,0 +1,8 @@
+[Unit]
+Description=Reelsmith: pull new engine code from GitHub and restart when idle
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/home/ashwinkv/reelsmith/deploy/update.sh

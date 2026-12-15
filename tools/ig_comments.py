@@ -10,8 +10,12 @@ Reads, per episode posted in the last settings.json comments.days days (default 
   - top-level comments of the reel (Instagram API, instagram_manage_comments)
   - a comment matches when it contains the keyword as a word, any case ("katha", "KATHA!" match; "kathakali" does not)
 For each new match, once per person per reel:
-  - public reply under the comment: the next of auto-reply.json public_replies, in turn (comments.public_reply)
-  - private reply: resource_message (+ resource_link) sent to that person (comments.dm). Instagram allows one private
+  - public reply under the comment (comments.public_reply): one of auto-reply.json public_replies, picked at random but
+    never one of the last few used on that reel, starting with @their_name (comments.mention, default on), so no two
+    replies read the same: Instagram treats many identical replies as spam
+  - private reply: resource_message sent to that person (comments.dm); with a resource_link it goes as a message with
+    a tap button (button_title, default "Open link") because a typed link is not tappable in the Requests folder, and
+    falls back to text + link when Instagram refuses the button. Instagram allows one private
     reply per comment, within 7 days of it. It needs the messaging permission on the token
     (instagram_manage_messages or instagram_business_manage_messages) and, for people who have no role on the Meta app,
     Advanced Access after Meta's app review. When Instagram refuses it, the reason is recorded, public replies go on,
@@ -26,6 +30,7 @@ Token: IG_TOKEN and IG_USER_ID in the channel .env, loaded here; never printed.
 import datetime as dt
 import json
 import os
+import random
 import re
 import sys
 import urllib.error
@@ -68,7 +73,7 @@ def settings():
         s = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         s = {}
-    c = {"enabled": False, "public_reply": True, "dm": True, "days": 14, "keywords": []}
+    c = {"enabled": False, "public_reply": True, "mention": True, "dm": True, "days": 14, "keywords": []}
     c.update(s.get("comments") or {})
     return c
 
@@ -128,9 +133,9 @@ def page_token():
     return None, None
 
 
-def private_reply(comment_id, text):
-    """Send one private reply to a comment. Tries the Instagram account's own messages edge, then the linked Page's."""
-    msg = {"recipient": {"comment_id": comment_id}, "message": {"text": text}}
+def send_private(comment_id, message):
+    """POST one private reply. Tries the Instagram account's own messages edge, then the linked Page's."""
+    msg = {"recipient": {"comment_id": comment_id}, "message": message}
     errors = []
     try:
         return call("POST", f"{IG_ID}/messages", msg)
@@ -144,6 +149,33 @@ def private_reply(comment_id, text):
     except RuntimeError as e:
         errors.append(str(e))
     raise RuntimeError(" / ".join(errors))
+
+
+def private_reply(comment_id, rule):
+    """The resource as one private reply; returns how it went ("button" or "text"). A link goes on a tap button: in the
+    Requests folder (people who do not follow the account) a typed link is plain text. Text + link when Instagram
+    refuses the button; when the text is refused too, that error is raised as before."""
+    text = (rule.get("resource_message") or "").strip()
+    link = (rule.get("resource_link") or "").strip()
+    if link and text:
+        title = (rule.get("button_title") or "").strip()[:20] or "Open link"
+        button = {"attachment": {"type": "template", "payload": {
+            "template_type": "button", "text": text[:640],
+            "buttons": [{"type": "web_url", "url": link, "title": title}]}}}
+        try:
+            send_private(comment_id, button)
+            return "button"
+        except RuntimeError:
+            pass                                 # button refused: the text below says whether messages work at all
+    send_private(comment_id, {"text": resource_of(rule)[:1000]})
+    return "text"
+
+
+def pick_reply(replies, recent):
+    """A public reply not among the last few used on this reel (as many as the list allows)."""
+    keep = min(len(replies) - 1, 4)
+    fresh = [k for k in range(len(replies)) if k not in (recent[-keep:] if keep > 0 else [])]
+    return random.choice(fresh or list(range(len(replies))))
 
 
 def rules_for(ar, channel_rules):
@@ -211,6 +243,7 @@ def run(args):
         rec.setdefault("handled", {})
         rec.setdefault("people", [])
         rec.setdefault("turns", {})
+        rec.setdefault("recent", {})
         rec["keyword"] = rules[0]["keyword"] if rules[0]["source"] == "episode" else None
         try:
             cs = comments(mid)
@@ -238,7 +271,11 @@ def run(args):
             resource = resource_of(rule)
             if cfg.get("public_reply", True) and replies:
                 turn = rec["turns"].get(kw.lower(), 0)
-                text = replies[turn % len(replies)]
+                recent = rec["recent"].setdefault(kw.lower(), [])
+                pick = pick_reply(replies, recent)
+                text = replies[pick]
+                if cfg.get("mention", True) and c.get("username") and not text.startswith("@"):
+                    text = f"@{c['username']} {text}"
                 if dry:
                     print(f"{ep}: would reply to @{c.get('username')} ({kw}): {text}")
                 else:
@@ -246,6 +283,7 @@ def run(args):
                         call("POST", f"{cid}/replies", {"message": text})
                         h["public"] = "sent"
                         rec["turns"][kw.lower()] = turn + 1
+                        recent[:] = (recent + [pick])[-10:]
                         summary["replied"] += 1
                     except RuntimeError as e:
                         h["public"] = f"failed: {e}"
@@ -257,10 +295,11 @@ def run(args):
                     h["dm"] = "waiting: messages are blocked today"
                     h["dm_pending"] = True
                 elif dry:
-                    print(f"{ep}: would message @{c.get('username')} ({kw}): {resource[:80]}…")
+                    how = "with a button" if (rule.get("resource_link") or "").strip() else "as text"
+                    print(f"{ep}: would message @{c.get('username')} ({kw}, {how}): {resource[:80]}…")
                 else:
                     try:
-                        private_reply(cid, resource[:1000])
+                        h["dm_as"] = private_reply(cid, rule)
                         h["dm"] = "sent"
                         summary["messaged"] += 1
                     except RuntimeError as e:
@@ -284,7 +323,7 @@ def run(args):
                     h.update(dm="no message for this keyword any more", dm_pending=False)
                     continue
                 try:
-                    private_reply(cid, resource[:1000])
+                    h["dm_as"] = private_reply(cid, rule)
                     h.update(dm="sent", dm_pending=False)
                     summary["messaged"] += 1
                 except RuntimeError as e:

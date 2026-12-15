@@ -131,15 +131,31 @@ def free_name(title):
     return name
 
 
+def sources_place():
+    """Where this channel posts sources and credits: "comment" (first-comment.txt, the default) or "caption"
+    (settings.json post.sources, chosen per channel by the owner)."""
+    try:
+        s = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        s = {}
+    return "caption" if ((s.get("post") or {}).get("sources") == "caption") else "comment"
+
+
 def credit_comment(ep, credit):
-    """Put the bed's credit line in the episode's first comment (replacing an older music line)."""
-    f = ep / "first-comment.txt"
+    """Put the bed's credit line where the channel keeps its sources (replacing an older music line): the end of
+    first-comment.txt, or, for a channel with post.sources "caption", the caption just above its hashtag line."""
+    f = ep / ("caption.txt" if sources_place() == "caption" else "first-comment.txt")
     if not credit or not f.exists():
         return
     lines = [ln for ln in f.read_text(encoding="utf-8").rstrip().splitlines() if not ln.strip().startswith("Music:")]
     while lines and not lines[-1].strip():
         lines.pop()
-    f.write_text("\n".join(lines + ["", credit]) + "\n", encoding="utf-8")
+    tags = []
+    if f.name == "caption.txt" and lines and lines[-1].strip().startswith("#"):
+        tags = ["", lines.pop()]
+        while lines and not lines[-1].strip():
+            lines.pop()
+    f.write_text("\n".join(lines + ["", credit] + tags) + "\n", encoding="utf-8")
 
 
 def use(ep, item, why=None):

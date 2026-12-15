@@ -11,7 +11,8 @@ Only reels the owner approved are ever posted: status.json video_review.state ==
 not posted, not on hold (status.publish.hold = true). Queue order: a `today` item whose post_by has not passed
 first (earliest post_by), then settings.json publish.queue order if set, then episode number.
 Posts: final_video (the -ig.mp4) + caption.txt as the caption, then first-comment.txt as the first comment.
-The video is offered to Instagram through a temporary Cloudflare quick tunnel (needs the `cloudflared` program). Then it sets posted_at and ig_url,
+The video is offered to Instagram through Tailscale Funnel when this computer has it switched on (a fixed public name),
+else through a temporary Cloudflare quick tunnel (needs the `cloudflared` program). Then it sets posted_at and ig_url,
 adds history "posted:api", and runs tools/cleanup.py like the dashboard does.
 Trial reels: status.json publish.trial of the episode, else settings.json publish.trial of the channel: "off" (a normal
 reel), "manual" (a trial reel shown to non-followers only; the owner shares it with everyone in the Instagram app) or
@@ -32,7 +33,7 @@ import urllib.parse
 import urllib.request
 
 
-from _paths import CHANNEL as ROOT, ENGINE, PY, brand, exe, load_env, thumb, trash  # noqa: F401
+from _paths import CHANNEL as ROOT, ENGINE, PY, brand, exe, funnel_host, load_env, thumb, trash  # noqa: F401
 load_env()
 API = "https://graph.facebook.com/v27.0"
 RUPLOAD = "https://rupload.facebook.com/ig-api-upload/v27.0"
@@ -136,6 +137,9 @@ def eligible(ep, manual=False):
         return False, "final video file missing"
     if not (ROOT / ep / "caption.txt").is_file():
         return False, "caption.txt missing"
+    n = len((ROOT / ep / "caption.txt").read_text(encoding="utf-8").strip())
+    if n > 2200:
+        return False, f"caption.txt is {n} characters; Instagram allows 2,200"
     return True, "ready"
 
 
@@ -169,9 +173,11 @@ CLOUDFLARED = exe("cloudflared")
 
 
 class TempLink:
-    """Serve ONE file at a random path through a temporary Cloudflare quick tunnel, so Instagram can fetch it by URL.
-    (Instagram's direct/resumable upload fails with ProcessingFailedError for reels over ~40 s; fetching by video_url
-    works.) The file never leaves this computer except to Instagram; the tunnel closes as soon as publishing ends."""
+    """Serve ONE file at a random path on a public link, so Instagram can fetch it by URL. (Instagram's
+    direct/resumable upload fails with ProcessingFailedError for reels over ~40 s; fetching by video_url works.)
+    The link is Tailscale Funnel when this computer has it switched on (its fixed name needs no new DNS record, owner,
+    15 Dec 2026: Cloudflare quick tunnels started failing with 429 and names that never resolved), else a temporary
+    Cloudflare quick tunnel. Only the one random path answers; the link closes as soon as publishing ends."""
 
     def __init__(self, path):
         import http.server
@@ -199,25 +205,71 @@ class TempLink:
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.proc, self.via = None, ""
+        try:
+            host = funnel_host()
+            if host:
+                try:
+                    self._funnel(host)
+                    self.via = "Tailscale Funnel"
+                    return
+                except RuntimeError as e:
+                    self._stop()
+                    log(f"Tailscale Funnel link did not work ({e}); trying a Cloudflare link")
+            self._cloudflare()
+            self.via = "Cloudflare"
+        except Exception:
+            self.close()
+            raise
+
+    def _funnel(self, host):
+        # Foreground `tailscale funnel`: the public route exists only while this process runs, and is removed when it
+        # stops. Needs Funnel switched on for this machine and this user as Tailscale operator. One machine has one Funnel
+        # address: a lock keeps a second channel publishing at the same time from replacing the first one's route.
+        try:
+            import fcntl
+            (ENGINE / ".cache").mkdir(exist_ok=True)
+            self.lock = open(ENGINE / ".cache" / "funnel.lock", "w")
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except ImportError:
+            pass
+        except OSError:
+            raise RuntimeError("another channel is publishing through it right now") from None
+        self.proc = subprocess.Popen([exe("tailscale"), "funnel", f"http://127.0.0.1:{self.port}"],
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self._drain()
+        self.url = f"https://{host}/{self.name}"
+        self._wait_public(host, tries=20)
+
+    def _cloudflare(self):
         self.proc = subprocess.Popen([CLOUDFLARED, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{self.port}"],
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        self.base = None
+        base = None
         t0 = time.time()
         import re
-        while time.time() - t0 < 60 and self.base is None:
+        while time.time() - t0 < 60 and base is None:
             line = self.proc.stdout.readline()
             m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line or "")
-            if m:
-                self.base = m.group(0)
-        if not self.base:
-            self.close()
+            if m and not m.group(0).startswith("https://api."):
+                base = m.group(0)
+        if not base:
             raise RuntimeError("cloudflared tunnel did not start")
-        threading.Thread(target=lambda: [None for _ in self.proc.stdout], daemon=True).start()  # drain output
-        self.url = f"{self.base}/{self.name}"
-        # Readiness: this computer's own DNS can lag (negative cache) behind public DNS for a brand-new hostname, while
-        # Instagram resolves through public DNS. Ask Cloudflare's DoH for the address, then fetch through it.
-        host = self.base.split("//", 1)[1]
-        for _ in range(45):
+        self._drain()
+        self.url = f"{base}/{self.name}"
+        self._wait_public(base.split("//", 1)[1], tries=45)
+
+    def _drain(self):
+        import threading
+        p = self.proc
+        threading.Thread(target=lambda: [None for _ in p.stdout], daemon=True).start()
+
+    def _wait_public(self, host, tries):
+        # Readiness: this computer's own DNS can lag (negative cache) behind public DNS for a new hostname, and on a
+        # Tailscale machine its own DNS answers with the private tailnet route. Instagram resolves through public DNS:
+        # ask Cloudflare's DoH for the address, then fetch through it.
+        for _ in range(tries):
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"{pathlib.Path(self.proc.args[0]).name} stopped")
             try:
                 q = urllib.request.Request(f"https://cloudflare-dns.com/dns-query?name={host}&type=A",
                                            headers={"accept": "application/dns-json"})
@@ -230,14 +282,25 @@ class TempLink:
             except Exception:
                 pass
             time.sleep(2)
-        self.close()
         raise RuntimeError("tunnel link did not become reachable")
 
+    def _stop(self):
+        p, self.proc = self.proc, None
+        if p is not None:
+            try:
+                p.terminate()
+                p.wait(timeout=10)
+            except Exception:
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+        lock, self.lock = getattr(self, "lock", None), None
+        if lock:
+            lock.close()          # closing the file releases the lock
+
     def close(self):
-        try:
-            self.proc.terminate()
-        except Exception:
-            pass
+        self._stop()
         try:
             self.httpd.shutdown()
         except Exception:
@@ -266,6 +329,7 @@ def publish(ep):
     ai = topic.get("format") == "purana" or (ROOT / ep / "storyboard").is_dir()
     log(f"{ep}: opening a temporary link for Instagram ({video.stat().st_size / 1e6:.1f} MB)")
     link = TempLink(video)
+    log(f"{ep}: link ready ({link.via})")
     try:
         params = {"media_type": "REELS", "video_url": link.url, "caption": caption, "share_to_feed": "true",
                   "thumb_offset": "0"}

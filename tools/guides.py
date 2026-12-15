@@ -140,6 +140,17 @@ GUIDES = {
             "Restart this app: `python start.py --restart`.",
         ],
     },
+    "funnel": {
+        "why": "A steadier way to post than cloudflared: Instagram fetches the video from this computer's own fixed Tailscale address instead of a brand-new link each time. Only the one video answers, and only for the few minutes of posting. Optional: without it, posting uses cloudflared.",
+        "time": "10 minutes, free; needs a Tailscale account",
+        "steps": [
+            "Install Tailscale on this computer from [tailscale.com/download](https://tailscale.com/download) and sign in. Linux: `curl -fsSL https://tailscale.com/install.sh | sh`, then `sudo tailscale up`.",
+            "Linux only: in a terminal run `sudo tailscale set --operator=$USER`, so this app may open the link without your password.",
+            "In a terminal run `tailscale funnel 18999`. The first time it prints a link starting with `https://login.tailscale.com/f/funnel`. Open it, sign in and click **Enable**.",
+            "Back in the terminal it shows **Available on the internet** and an address ending in `.ts.net`. Press **Ctrl-C** to close it.",
+            "Restart this app: `python start.py --restart`. This line now shows a tick, and posting uses it.",
+        ],
+    },
     "telegram": {
         "why": "Approve storyboards and videos from your phone. The app sends you the pictures and the video with Approve buttons. Optional.",
         "time": "3 minutes, free",

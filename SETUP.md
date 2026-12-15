@@ -68,7 +68,9 @@ button (the text lives in `tools/guides.py`). Send the owner there first; the no
   Instagram use case, add the account, and generate an access token that may read the account, read insights,
   publish content and manage comments. Put the token in the channel's `.env` as `IG_TOKEN` and the account's
   numeric id as `IG_USER_ID`. Posting also needs the `cloudflared` program (free, no account): the video is offered
-  to Instagram through a temporary tunnel that closes when the post is done. Test without posting:
+  to Instagram through a temporary tunnel that closes when the post is done. On a computer with Tailscale, switching
+  on Tailscale Funnel (its guide is on the home page) gives a steadier link from a fixed address, and posting uses it
+  first; cloudflared stays the fallback. Test without posting:
   `python reel.py ig_publish --dry`. Meta changes these screens often: if a step does not match, look up the
   current Instagram API "getting started" page with the owner rather than guessing.
 - **Telegram.** In Telegram, message `@BotFather`, send `/newbot`, copy the token into the channel's `.env` as

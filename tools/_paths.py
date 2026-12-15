@@ -95,6 +95,24 @@ def exe(name):
     return shutil.which(name) or name
 
 
+def funnel_host():
+    """This computer's public Tailscale Funnel name (box.tailnet.ts.net) when Funnel is switched on for it, else None.
+    Used to offer a reel to Instagram from a fixed address instead of a brand-new Cloudflare quick-tunnel name."""
+    import json
+    import subprocess
+    ts = shutil.which("tailscale")
+    if not ts:
+        return None
+    try:
+        r = subprocess.run([ts, "status", "--json"], capture_output=True, text=True, timeout=10)
+        s = json.loads(r.stdout or "{}").get("Self") or {}
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    caps = list(s.get("Capabilities") or []) + list((s.get("CapMap") or {}).keys())
+    name = (s.get("DNSName") or "").rstrip(".")
+    return name if name and s.get("Online") and "funnel" in caps else None
+
+
 def load_env():
     """Keys: the shared .env in the repository root, then the channel's own .env on top of it. Never printed."""
     from dotenv import load_dotenv

@@ -1606,7 +1606,7 @@ RUNNER_PROMPT = ("Daily runner: produce the storyboard for this picked topic. Fi
     "storyboard/music.json (the music bed: run `python reel.py music list` and write {\"bed\": \"<name>\"} if one of this "
     "channel's beds suits the story, else {\"query\": \"<English search words>\", \"mood\": \"<few words>\"} for a "
     "licensed recording that fits the theme; never another channel's music, never generated), "
-    "caption.txt and first-comment.txt (sources; say the art is AI-made when it is), and auto-reply.json when CHANNEL.md "
+    "caption.txt and first-comment.txt (sources; say the art is AI-made when it is; where CHANNEL.md puts sources in the caption, follow it), and auto-reply.json when CHANNEL.md "
     "has comment replies switched on (docs/PRODUCTION.md). Then run "
     "`python reel.py storyboard <episode id>` to make the frames. Standing authorisation: the owner started this flow by "
     "choosing the art style, so do not ask for confirmation for the frames; stop after the frames for the storyboard review.")
@@ -2477,7 +2477,7 @@ def runner_loop():
         time.sleep(120)
 
 
-COMMENT_DEFAULTS = {"enabled": False, "public_reply": True, "dm": True, "days": 14, "every_minutes": 5, "keywords": []}
+COMMENT_DEFAULTS = {"enabled": False, "public_reply": True, "mention": True, "dm": True, "days": 14, "every_minutes": 5, "keywords": []}
 
 
 def comments_cfg():
@@ -2557,7 +2557,7 @@ def clean_reply_rule(d, channel=False):
     kw = str(d.get("keyword") or "").strip()
     if not KEYWORD_RE.match(kw):
         raise ApiError(400, f"keyword {kw!r}: one word, letters or digits only, 2 to 30 characters")
-    replies = [str(x).strip()[:300] for x in (d.get("public_replies") or []) if str(x).strip()][:3]
+    replies = [str(x).strip()[:300] for x in (d.get("public_replies") or []) if str(x).strip()][:10]
     msg = str(d.get("resource_message") or "").strip()
     link = str(d.get("resource_link") or "").strip()
     if link and not re.match(r"^https?://\S+$", link):
@@ -2566,7 +2566,8 @@ def clean_reply_rule(d, channel=False):
         raise ApiError(400, f"{kw}: write a public reply, a message, or both")
     if len(msg) + (len(link) + 2 if link else 0) > 1000:
         raise ApiError(400, f"{kw}: the message and link together must stay under 1,000 characters (Instagram's limit)")
-    out = {"keyword": kw, "public_replies": replies, "resource_message": msg, "resource_link": link}
+    out = {"keyword": kw, "public_replies": replies, "resource_message": msg, "resource_link": link,
+           "button_title": str(d.get("button_title") or "").strip()[:20]}
     if channel:
         out["enabled"] = bool(d.get("enabled", True))
     return out

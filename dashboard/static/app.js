@@ -1392,22 +1392,25 @@
   function ruleFieldsHtml(r, opts) {
     r = r || {};
     opts = opts || {};
-    const reps = (r.public_replies || []).concat(["", "", ""]).slice(0, 3);
+    const have = (r.public_replies || []).filter(Boolean);
+    const reps = have.concat(Array(10).fill("")).slice(0, Math.min(10, Math.max(5, have.length + 1)));
+    const tips = ["Sent! Check your messages 📩", "Done, look in your inbox", "On its way to your messages", "Check your DMs 👀", "Sent it over, enjoy"];
     const msgLen = (r.resource_message || "").length + (r.resource_link ? r.resource_link.length + 2 : 0);
     return "<div class=\"kw-form\">" +
       "<label class=\"kw-key\">Keyword<input type=\"text\" data-f=\"keyword\" maxlength=\"30\" placeholder=\"SHEET\" value=\"" + esc(r.keyword || "") + "\">" +
         "<span class=\"muted small\">One word people comment. Any case matches.</span></label>" +
       (opts.channel ? "<label class=\"sched-check\"><input type=\"checkbox\" data-f=\"enabled\"" + (r.enabled === false ? "" : " checked") + "> On</label>" : "") +
-      "<div class=\"kw-replies\"><span class=\"small\"><b>Public reply under the comment</b> <span class=\"muted\">(up to 3 wordings, used in turn so they don't all look the same)</span></span>" +
-        reps.map((t, k) => "<input type=\"text\" data-f=\"reply" + k + "\" maxlength=\"300\" placeholder=\"" + ["Sent! Check your messages 📩", "Done, look in your inbox", "On its way to your messages"][k] + "\" value=\"" + esc(t) + "\">").join("") + "</div>" +
+      "<div class=\"kw-replies\"><span class=\"small\"><b>Public reply under the comment</b> <span class=\"muted\">(5 to 10 different wordings, picked at random and tagged with the person's name, so Instagram does not see the same reply again and again)</span></span>" +
+        reps.map((t, k) => "<input type=\"text\" data-f=\"reply" + k + "\" maxlength=\"300\" placeholder=\"" + esc(tips[k] || "Another wording") + "\" value=\"" + esc(t) + "\">").join("") + "</div>" +
       "<label>Private message with the resource<textarea data-f=\"resource_message\" rows=\"4\" maxlength=\"1000\" placeholder=\"Here's the sheet. Fill your salary in row 1 and it splits the rest.\">" + esc(r.resource_message || "") + "</textarea></label>" +
       "<label>Link in the message <span class=\"muted small\">(optional)</span><input type=\"url\" data-f=\"resource_link\" placeholder=\"https://…\" value=\"" + esc(r.resource_link || "") + "\"></label>" +
+      "<label>Button text for the link <span class=\"muted small\">(up to 20 characters; the link goes as a button people tap)</span><input type=\"text\" data-f=\"button_title\" maxlength=\"20\" placeholder=\"Open link\" value=\"" + esc(r.button_title || "") + "\"></label>" +
       "<p class=\"muted small kw-count\">" + msgLen + " / 1000 characters</p>" +
       (opts.del ? "<button class=\"btn btn-small btn-ghost\" type=\"button\" data-kw-del>Remove this keyword</button>" : "") + "</div>";
   }
   function readRule(box) {
     const v = (f) => { const x = box.querySelector("[data-f=\"" + f + "\"]"); return x ? (x.type === "checkbox" ? x.checked : x.value.trim()) : ""; };
-    const out = { keyword: v("keyword"), public_replies: [v("reply0"), v("reply1"), v("reply2")].filter(Boolean), resource_message: v("resource_message"), resource_link: v("resource_link") };
+    const out = { keyword: v("keyword"), public_replies: Array.from(box.querySelectorAll("[data-f^=\"reply\"]")).map((x) => x.value.trim()).filter(Boolean), resource_message: v("resource_message"), resource_link: v("resource_link"), button_title: v("button_title") };
     if (box.querySelector("[data-f=\"enabled\"]")) out.enabled = v("enabled");
     return out;
   }

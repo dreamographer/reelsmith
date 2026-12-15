@@ -182,6 +182,15 @@ def _check(gid, name, ok, hint, required):
                       "scope": g.get("scope"), "test": g.get("test"), "after": g.get("after", "")}}
 
 
+def funnel_ok():
+    """True when Tailscale Funnel is switched on for this computer (tools/ig_publish.py then posts through it)."""
+    try:
+        import _paths
+        return bool(_paths.funnel_host())
+    except Exception:
+        return False
+
+
 def channel_checks(slug):
     """One channel's own keys: set or not set. They live in channels/<slug>/.env (a shared .env value also counts)."""
     ch = CHANNELS / slug
@@ -191,7 +200,8 @@ def channel_checks(slug):
         ("ig_user_id", "Instagram account id", env_number(ch / ".env", "IG_USER_ID") or (not env_has(ch / ".env", "IG_USER_ID") and env_number(ENGINE / ".env", "IG_USER_ID")),
          "must be the account's number, not its name: press Test on the Instagram token and it is saved for you"
          if has("IG_USER_ID") else "found for you when you test the token"),
-        ("cloudflared", "cloudflared", bool(shutil.which("cloudflared")), "free, no account: needed to post from this computer"),
+        ("cloudflared", "cloudflared", bool(shutil.which("cloudflared")), "free, no account: needed to post from this computer when Tailscale Funnel is not set up"),
+        ("funnel", "Tailscale Funnel", funnel_ok(), "optional: a steadier posting link than cloudflared"),
         ("telegram", "Telegram bot", has("TELEGRAM_BOT_TOKEN"), "approve storyboards and videos from the phone"),
     ]
     return [_check(gid, n, ok, h, False) for gid, n, ok, h in checks]

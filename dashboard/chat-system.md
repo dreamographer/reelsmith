@@ -47,7 +47,7 @@ production keep what they have unless the owner asks. Where things live:
 | channel name, handle, language, niche | `channel.json` (`name`, `handle`, `language`, `language_code`, `niche`); never `port`, `setup` or `created_at` |
 
 | comment replies: on/off, public reply, private message, how many days to watch a reel | `settings.json` → `comments` (`enabled`, `public_reply`, `dm`, `days`). Switching it on is a publishing switch: confirm first. A reel's keyword and texts: its `auto-reply.json` |
-| channel keywords (a word that works on every recent reel, with its public replies and private message) | `settings.json` → `comments.keywords`: list of `{keyword, public_replies: [up to 3], resource_message, resource_link, enabled}`; one word each, message + link under 1,000 characters, never invent a link |
+| channel keywords (a word that works on every recent reel, with its public replies and private message) | `settings.json` → `comments.keywords`: list of `{keyword, public_replies: [6 to 10, each built differently], resource_message, resource_link, button_title (up to 20 characters), enabled}`; one word each, message + link under 1,000 characters, never invent a link |
 | full automation: first make time, posting window, style pool (add or drop styles) | `settings.json` → `automation` (`start`, `post_from`, `post_to` as "HH:MM"; `styles`: list of style ids; `max_waiting`: backlog limit, default 7). Dropping a style affects only videos not started yet |
 
 Publishing switches (`settings.json` → `publish`: `enabled`, `time`, `per_day`, `trial`; `runner.auto_publish`; `automation.enabled`, which makes and posts videos with no approvals)

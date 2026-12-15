@@ -23,7 +23,11 @@ from the repository root.
   in it come first. Prefer the owner's approved cast voices; a new one stays unapproved until the owner listens on
   the Voice and build tab. Then `python reel.py voices fill <episode>` must list a voice for every name.
 - `SCRIPT.md`: the scene table for the owner (number, time, narration, English, picture, fact references).
-- `caption.txt` and `first-comment.txt` (sources; say the art is AI-made when it is).
+- `caption.txt` and `first-comment.txt` (sources; say the art is AI-made when it is). Sources, the AI note and
+  credits go in the first comment, unless the channel keeps them in the caption (`settings.json` → `post.sources:
+  "caption"`, written in its CHANNEL.md): then they close the caption in short form (publisher, title, date, no
+  links), above the hashtag line, the whole caption under 2,200 characters (publishing refuses more), and the first
+  comment is what CHANNEL.md says it is. `music` puts the bed's credit in the same place.
 - `auto-reply.json`, only when CHANNEL.md has **Comment replies** on, or the owner asks for it (see "Comment replies"
   below). The caption then also carries the line that asks for the keyword.
 - Length: `python reel.py script_len <ep>` must print OK.
@@ -130,12 +134,15 @@ A new render never replaces an old one: it gets the next `-vN`.
 Someone comments a keyword under the reel and gets a public reply and a private message with a resource. The
 engine sends both itself when the channel's **Comment replies** switch is on (Tracking page; `settings.json` →
 `comments`): `tools/ig_comments.py` checks the reels posted in the last 14 days every 5 minutes, replies under each
-keyword comment with the next of `public_replies`, and sends `resource_message` + `resource_link` as Instagram's
-private reply to that comment (one per person per reel; Instagram allows it within 7 days of the comment). Private
+keyword comment with one of `public_replies` (at random, never one of the last few used on that reel, starting with
+@their name, so Instagram does not see the same reply again and again), and sends `resource_message` as Instagram's
+private reply to that comment, with `resource_link` on a tap button (`button_title`); a typed link is plain text in
+the Requests folder, where the message lands for people who do not follow the account. When Instagram refuses the
+button, the message goes as text with the link (one per person per reel; Instagram allows it within 7 days of the comment). Private
 messages need the messaging permission on the token and, for people without a role on the Meta app, Meta's Advanced
 Access (home page → Instagram token, last step); until then the public replies go out, the messages wait and are tried
-again daily, and Telegram says why once a day. The owner can type or change an episode's keyword and texts on its Post tab (keyword, up to three public replies,
-message, link), and keep **channel keywords** on the Tracking page (`settings.json` → `comments.keywords`): they work
+again daily, and Telegram says why once a day. The owner can type or change an episode's keyword and texts on its Post tab (keyword, up to ten public replies,
+message, link, button text), and keep **channel keywords** on the Tracking page (`settings.json` → `comments.keywords`): they work
 on every reel of the last 14 days, after the reel's own keyword, for things the channel offers all the time.
 Follow-first (`follow_message`, `follow_button`) needs live webhooks
 and is not done by the engine: everyone who comments the keyword gets the resource. With the switch off, the owner
@@ -148,12 +155,13 @@ is. When it is on, write `auto-reply.json` in the episode folder together with t
 {
   "keyword": "KATHA",
   "caption_line": "the caption line that asks for the keyword",
-  "public_replies": ["three short wordings of 'sent, check your messages'"],
+  "public_replies": ["6 to 10 short wordings of 'sent, check your messages', each built differently"],
   "follow_message": "asks them to follow to get it",
   "follow_button": "I followed",
   "not_following_message": "kind nudge when they tap without following",
   "resource_message": "the resource itself, or one line plus the link",
-  "resource_link": ""
+  "resource_link": "",
+  "button_title": "the link button's text, up to 20 characters, in the channel's language"
 }
 ```
 
@@ -163,4 +171,7 @@ is. When it is on, write `auto-reply.json` in the episode folder together with t
 - Messages are in the channel's language, under 600 characters each, no more than one link. Every fact in the
   resource has a source, like the script.
 - Leave out `follow_message`, `follow_button` and `not_following_message` when the channel does not ask for a follow.
+- Public replies: write 6 to 10, each built differently (not one sentence with a word swapped): some short, some with
+  an emoji, one that says to look in Message requests, one that invites a question in the DM. Same meaning, never a
+  promise the resource does not keep.
 - Never invent a link. If the resource needs one and the owner has not given it, leave `resource_link` empty and say so.

@@ -196,9 +196,10 @@ Owner's rule, 8 Dec 2026: one channel's topics, story structure, tone, rules and
 - Never change `storyboard/style.txt`, `settings.json` schedule values or `channel.json` unless the owner asks.
 
 **Content**
-- Every fact in the voice or on screen has a source; sources go in the first comment.
+- Every fact in the voice or on screen has a source; sources go in the first comment, or at the end of the caption
+  for a channel whose CHANNEL.md says so (`settings.json` → `post.sources: "caption"`; owner, 13 Dec 2026).
 - Narration is written natively in the channel's language, never translated from English.
-- Say when the art is AI-made (first comment) and remind the owner to switch on the platform's AI label.
+- Say when the art is AI-made (where the channel puts its sources) and remind the owner to switch on the platform's AI label.
 - Music and sound effects are real recordings under CC0, CC BY or public domain, credited where the licence asks.
   Nothing generated unless the owner asks for it, and then with a confirm.
 - Reference images the owner shares are direction only: never trace them, copy a composition, or feed them to a

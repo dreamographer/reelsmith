@@ -20,6 +20,7 @@ On a re-render the old still goes to storyboard/old/ and the old clip to the cha
 """
 import argparse
 import datetime as dt
+import glob
 import json
 import os
 import pathlib
@@ -44,6 +45,12 @@ def node(tool, film, *args):
         sys.exit("Node.js is missing: install Node.js 20+ (the home page check list has the steps)")
     env = dict(os.environ)
     env.setdefault("PLAYWRIGHT_CHROME", chrome())
+    # Linux: with no backend forced, Chrome puts WebGL on SwiftShader (software) even when the GPU is there, and at
+    # 1080x1920 with 3 workers the frames time out or the context is lost. On the server's Intel GPU only Vulkan gets
+    # hardware WebGL (gl also falls back). Needs the user in the render group: sudo usermod -aG render,video <user>
+    if sys.platform.startswith("linux") and "LEMO_ANGLE" not in env and any(
+            os.access(p, os.R_OK | os.W_OK) for p in glob.glob("/dev/dri/renderD*")):
+        env["LEMO_ANGLE"] = "vulkan"
     r = subprocess.run([exe, str(lemo.LIB / "core" / "render" / tool), str(film), "--size", SIZE, *args], cwd=lemo.LIB, env=env)
     if r.returncode:
         sys.exit(f"{tool} failed (see the lines above): fix the page and run again")

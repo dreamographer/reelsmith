@@ -26,7 +26,7 @@ API = "https://api.telegram.org/bot{token}/{method}"
 class TelegramBot:
     def __init__(self, root, data_dir, hooks, name="this channel", engine=None):
         """hooks: dict of callables: approve(ep, gate), changes(ep, gate, note), title(ep) -> str,
-        log(msg)."""
+        log(msg), schedule(ep, typed time) -> str (when it posts; raises if the time cannot be used)."""
         self.root, self.data = root, data_dir
         self.name, self.engine = name, engine
         self.hooks = hooks
@@ -200,12 +200,13 @@ class TelegramBot:
             pass
         if cap:
             self.send("Caption:\n\n" + cap)
-        self.send(f"Approve “{title}”? Approve & post publishes it to Instagram right away; Approve only keeps it "
-                  "ready to post later from the dashboard's Publish tab. "
+        self.send(f"Approve “{title}”? Approve & post publishes it to Instagram right away; Approve & schedule posts it "
+                  "at a time you choose; Approve only keeps it ready to post later from the dashboard's Publish tab. "
                   "A trial reel is shown only to people who do not follow you, and this cannot be changed after posting.",
                   [[{"text": "✅ Approve & post (normal reel)", "callback_data": f"ap:video:{ep}"}],
                    [{"text": "🧪 Approve & post as trial, I share it later", "callback_data": f"at:video:{ep}"}],
                    [{"text": "🧪 Approve & post as trial, auto-share if it does well", "callback_data": f"aa:video:{ep}"}],
+                   [{"text": "🕒 Approve & schedule a time", "callback_data": f"as:video:{ep}"}],
                    [{"text": "👍 Approve only, post later", "callback_data": f"ao:video:{ep}"}],
                    [{"text": "✏️ Changes", "callback_data": f"ch:video:{ep}"}]])
         return True
@@ -235,8 +236,8 @@ class TelegramBot:
                 self.call("answerCallbackQuery", {"callback_query_id": cb["id"]})
             except Exception:
                 pass
-            m = re.fullmatch(r"(ap|at|aa|ao|ch|dn):(script|video):(e\d{3}-[a-z0-9-]+)", data)
-            if not m or (m.group(1) in ("at", "aa", "ao", "dn") and m.group(2) != "video"):
+            m = re.fullmatch(r"(ap|at|aa|ao|as|ch|dn):(script|video):(e\d{3}-[a-z0-9-]+)", data)
+            if not m or (m.group(1) in ("at", "aa", "ao", "as", "dn") and m.group(2) != "video"):
                 return
             kind, gate, ep = m.groups()
             label = "storyboard" if gate == "script" else "video"
@@ -246,6 +247,16 @@ class TelegramBot:
                     self.send(f"❌ Not posting “{self.hooks['title'](ep)}”. The next ready video comes next.")
                 except Exception as e:
                     self.send(f"Could not decline: {e}")
+            elif kind == "as":
+                if not self.hooks.get("schedule"):
+                    return
+                with self.lock:
+                    self.state.pop("pending_note", None)
+                    self.state["pending_schedule"] = {"ep": ep, "at": time.time()}
+                    self._save()
+                self.send(f"🕒 When should “{self.hooks['title'](ep)}” go up? Reply with a time, for example “18:30”, "
+                          "“tomorrow 9am”, “16 Dec 18:30” or “2026-12-16 18:30” (this computer's time zone). "
+                          "It posts as the reel type set on the dashboard's Publish tab (normal unless you chose trial).")
             elif kind == "ao":
                 try:
                     self.hooks["approve"](ep, gate, None, False)
@@ -264,6 +275,7 @@ class TelegramBot:
                     self.send(f"Could not approve: {e}")
             else:
                 with self.lock:
+                    self.state.pop("pending_schedule", None)
                     self.state["pending_note"] = {"ep": ep, "gate": gate, "at": time.time()}
                     self._save()
                 self.send(f"✏️ What should change in the {label} of “{self.hooks['title'](ep)}”? Reply with your note "
@@ -271,7 +283,19 @@ class TelegramBot:
             return
         text = (msg.get("text") or "").strip()
         pn = self.state.get("pending_note")
-        if text and pn and time.time() - pn.get("at", 0) < 86400 and not text.startswith("/"):
+        ps = self.state.get("pending_schedule")
+        if text and ps and time.time() - ps.get("at", 0) < 86400 and not text.startswith("/"):
+            try:
+                when = self.hooks["schedule"](ps["ep"], text)
+            except Exception as e:
+                self.send(f"Not scheduled: {e}")     # the question stays open: the owner can reply again
+                return
+            with self.lock:
+                self.state.pop("pending_schedule", None)
+                self._save()
+            self.send(f"🕒 Scheduled: {self.hooks['title'](ps['ep'])} posts {when}. "
+                      "Change or cancel it on the dashboard's Publish tab.")
+        elif text and pn and time.time() - pn.get("at", 0) < 86400 and not text.startswith("/"):
             with self.lock:
                 self.state.pop("pending_note", None)
                 self._save()

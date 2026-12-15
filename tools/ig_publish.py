@@ -8,7 +8,8 @@ usage: python tools/ig_publish.py [--dry] [--auto] [--episode eNNN-slug [--manua
   --manual   the dashboard Publish button: the owner clicked, so skip the 1-per-day limit and publish.hold
 
 Only reels the owner approved are ever posted: status.json video_review.state == "approved", not rejected,
-not posted, not on hold (status.publish.hold = true). Queue order: a `today` item whose post_by has not passed
+not posted, not on hold (status.publish.hold = true). The daily run also skips a reel the owner scheduled for a set
+time (status.publish.scheduled_at): the dashboard posts that one with --manual when its time comes. Queue order: a `today` item whose post_by has not passed
 first (earliest post_by), then settings.json publish.queue order if set, then episode number.
 Posts: final_video (the -ig.mp4) + caption.txt as the caption, then first-comment.txt as the first comment.
 The video is offered to Instagram through Tailscale Funnel when this computer has it switched on (a fixed public name),
@@ -132,6 +133,8 @@ def eligible(ep, manual=False):
         return False, "video not approved"
     if (st.get("publish") or {}).get("hold") and not manual:
         return False, "on hold"
+    if (st.get("publish") or {}).get("scheduled_at") and not manual:
+        return False, f"scheduled for {st['publish']['scheduled_at']} (the dashboard posts it then)"
     vid = st.get("final_video")
     if not vid or not (ROOT / ep / vid).is_file():
         return False, "final video file missing"

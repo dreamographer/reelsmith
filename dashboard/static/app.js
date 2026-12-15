@@ -96,6 +96,31 @@
     return Math.round(s / 86400) + " d ago";
   }
   function pad(n) { return String(n).padStart(2, "0"); }
+  // Scheduled posts: a datetime-local box, read in the viewer's own time zone and sent with its offset.
+  function localInputValue(d) {
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+  function defaultScheduleValue(hhmm) {
+    const p = String(hhmm || "18:00").split(":").map(Number);
+    const d = new Date();
+    d.setHours(p[0] || 18, p[1] || 0, 0, 0);
+    if (d - Date.now() < 30 * 60000) d.setDate(d.getDate() + 1);
+    return localInputValue(d);
+  }
+  function scheduleBoxHtml(id, hhmm, label, cur) {
+    return "<div class=\"sched-box\" id=\"" + id + "\" hidden><label for=\"" + id + "-at\">Post on</label>" +
+      "<div class=\"inline-input\"><input type=\"datetime-local\" id=\"" + id + "-at\" value=\"" + (cur ? localInputValue(new Date(cur)) : defaultScheduleValue(hhmm)) + "\" min=\"" + localInputValue(new Date(Date.now() + 5 * 60000)) + "\">" +
+      "<button class=\"btn btn-gold\" type=\"button\" id=\"" + id + "-go\">" + label + "</button>" +
+      "<button class=\"btn btn-ghost\" type=\"button\" id=\"" + id + "-cancel\">Cancel</button></div>" +
+      "<small class=\"muted\">Your device's time zone. The dashboard posts it at that time, within a minute.</small></div>";
+  }
+  function readSchedule(el, id) {
+    const v = ($("#" + id + "-at", el) || {}).value;
+    const w = v ? new Date(v) : null;
+    if (!w || isNaN(w)) { toast("Choose a date and time."); return null; }
+    if (w - Date.now() < 2 * 60000) { toast("Choose a time at least a few minutes from now."); return null; }
+    return isoLocal(w);
+  }
   function isoLocal(d) {
     const off = -d.getTimezoneOffset();
     const sign = off >= 0 ? "+" : "-";
@@ -448,7 +473,7 @@
     const thumb = e.thumb ? "<img src=\"" + esc(e.thumb) + "\" alt=\"\" loading=\"lazy\">" : "<span class=\"ep-nothumb\"></span>";
     return "<a class=\"ep-row\" href=\"" + epLink(e.id, e.needs_you ? NEEDS_TAB[e.needs_what] : "") + "\">" +
       "<span class=\"ep-cell ep-title\">" + thumb + "<span><b>" + esc(e.title) + "</b><small>" + esc(e.id.slice(0, 4)) + "</small></span></span>" +
-      "<span class=\"ep-cell\"><span class=\"pill " + g + "\">" + esc(e.needs_you ? (NEEDS_LABEL[e.needs_what] || "Take a look") : (STAGE_LABEL[e.stage] || e.stage)) + "</span></span>" +
+      "<span class=\"ep-cell\"><span class=\"pill " + g + "\">" + esc(e.needs_you ? (NEEDS_LABEL[e.needs_what] || "Take a look") : (e.scheduled_at && !e.posted_at ? "🕒 " + fmtDate(e.scheduled_at) : (STAGE_LABEL[e.stage] || e.stage))) + "</span></span>" +
       "<span class=\"ep-cell muted hide-s\">" + esc(e.style || "–") + "</span>" +
       "<span class=\"ep-cell num hide-s\">" + (e.views != null ? num(e.views) : "–") + "</span>" +
       "<span class=\"ep-cell muted hide-s\">" + esc(ago(e.updated_at)) + "</span>" +
@@ -539,7 +564,7 @@
     return "<a class=\"card" + (e.needs_you ? " needs" : "") + "\" href=\"" + epLink(e.id, e.needs_you ? NEEDS_TAB[e.needs_what] : "") + "\">" +
       "<div class=\"card-thumb\"" + thumb + ">" + (e.thumb ? "" : "no photo yet") + "</div>" +
       "<div class=\"card-body\"><div class=\"card-id\">" + esc(e.id) + "</div><div class=\"card-title\">" + esc(e.title) + "</div>" +
-      (e.needs_you ? needsBadge(e.needs_what) : "<span class=\"muted small\">" + esc(ago(e.updated_at)) + "</span>") +
+      (e.needs_you ? needsBadge(e.needs_what) : e.scheduled_at && !e.posted_at ? "<span class=\"small\">🕒 Posts " + esc(fmtDate(e.scheduled_at)) + "</span>" : "<span class=\"muted small\">" + esc(ago(e.updated_at)) + "</span>") +
       "</div></a>";
   }
   async function findTopics() {
@@ -1114,6 +1139,8 @@
     const st = d.status || {};
     const f = d.files || {};
     const approved = st.video_review && st.video_review.state === "approved";
+    const sched = (st.publish || {}).scheduled_at;
+    const missed = (st.publish || {}).schedule_missed;
     let html = runningBanner();
     if (st.posted_at) {
       html += "<section class=\"panel gate\"><h2>Published ✓</h2><p>Posted " + esc(fmtDate(st.posted_at)) + (st.ig_url ? ": <a href=\"" + esc(st.ig_url) + "\" target=\"_blank\" rel=\"noopener\">" + esc(st.ig_url) + "</a>" : "") + "</p>" +
@@ -1122,11 +1149,16 @@
         "<div class=\"btn-row\"><span id=\"unmark-wrap\"><button class=\"btn btn-small btn-ghost\" type=\"button\" id=\"unmark-posted\">Unmark as posted</button></span></div></section>";
     } else {
       html += "<section class=\"panel gate\"><h2>Publish to " + esc(chName()) + "</h2>" +
-        (approved ? "<p>Posts the approved video with the caption below, then adds the first comment. An approved video posts only when you click here (or chose Approve &amp; post), or when the daily posting job takes it.</p>" : "<p class=\"muted\">Approve the video on the <a href=\"" + epLink(d.id, "review") + "\">Review</a> tab first.</p>") +
+        (approved ? "<p>Posts the approved video with the caption below, then adds the first comment. An approved video posts only when you click here (or chose Approve &amp; post), at the time you schedule, or when the daily posting job takes it.</p>" : "<p class=\"muted\">Approve the video on the <a href=\"" + epLink(d.id, "review") + "\">Review</a> tab first.</p>") +
         "<p class=\"small\"><b>AI label:</b> this reel uses AI-made art. The API cannot set Instagram's “AI info” label, so after it posts, open the reel in the app (… → Edit → AI label) and switch it on.</p>" +
         (!f.caption_txt ? "<p class=\"red-text small\">caption.txt is missing: ask Claude to write the caption first.</p>" : "") +
         trialPickHtml(((st.publish || {}).trial) || d.trial_default || "off") +
-        "<div class=\"btn-row\"><span id=\"pub-wrap\"><button class=\"btn btn-gold\" type=\"button\" id=\"publish-now\"" + (approved && f.caption_txt && !runningJob() ? "" : " disabled") + ">Publish now</button></span></div></section>" +
+        (sched ? "<p class=\"sched-on\">🕒 Scheduled to post <b>" + esc(fmtDate(sched)) + "</b> as the reel type chosen above. The daily posting job leaves it alone.</p>" : "") +
+        (missed && !sched ? "<p class=\"red-text small\">The post scheduled for " + esc(fmtDate(missed)) + " was missed because the dashboard was not running then. Choose a new time.</p>" : "") +
+        "<div class=\"btn-row\"><span id=\"pub-wrap\"><button class=\"btn btn-gold\" type=\"button\" id=\"publish-now\"" + (approved && f.caption_txt && !runningJob() ? "" : " disabled") + ">Publish now</button></span>" +
+        (approved ? "<button class=\"btn\" type=\"button\" id=\"sched-open\"" + (f.caption_txt ? "" : " disabled") + ">" + (sched ? "Change time" : "Schedule…") + "</button>" +
+          (sched ? "<span id=\"unsched-wrap\"><button class=\"btn btn-ghost\" type=\"button\" id=\"unschedule\">Cancel schedule</button></span>" : "") : "") + "</div>" +
+        (approved ? scheduleBoxHtml("sched-pub", d.daily_post, sched ? "Reschedule" : "Schedule", sched) : "") + "</section>" +
         "<section class=\"panel\"><h2>Posted it yourself?</h2><p class=\"small muted\">If you published this reel from the Instagram app, mark it here so it moves to Posted and its stats start syncing. Paste the reel link if you have it (otherwise the stats sync finds the reel by its caption).</p>" +
         "<div class=\"inline-input\"><input type=\"url\" id=\"manual-ig\" placeholder=\"https://www.instagram.com/reel/…\" autocomplete=\"off\"><span id=\"mark-wrap\"><button class=\"btn\" type=\"button\" id=\"mark-posted\">Mark as posted</button></span></div></section>";
     }
@@ -1155,6 +1187,26 @@
       try { await POST("/api/episode/" + encodeURIComponent(d.id) + "/posted", { posted_at: null }); await afterStatusChange("Unmarked."); }
       catch (e) { toast(e.message); }
     }, { yes: "Unmark" });
+    const so = $("#sched-open", el);
+    if (so) so.onclick = () => { $("#sched-pub", el).hidden = false; $("#sched-pub-at", el).focus(); };
+    const sc = $("#sched-pub-cancel", el);
+    if (sc) sc.onclick = () => { $("#sched-pub", el).hidden = true; };
+    const sg = $("#sched-pub-go", el);
+    if (sg) sg.onclick = async () => {
+      const at = readSchedule(el, "sched-pub");
+      if (!at) return;
+      const tr = (el.querySelector("input[name=trial]:checked") || {}).value || "off";
+      sg.disabled = true;
+      try {
+        const r = await POST("/api/episode/" + encodeURIComponent(d.id) + "/schedule", { at, trial: tr });
+        await afterStatusChange("Scheduled: posts " + fmtDate(r.scheduled_at) + (tr === "off" ? "." : " as a trial reel."));
+      } catch (e) { toast(e.message); sg.disabled = false; }
+    };
+    const us = $("#unschedule", el);
+    if (us) us.onclick = (ev) => confirmInline(ev.currentTarget, "Cancel the scheduled post? The video stays approved.", async () => {
+      try { await POST("/api/episode/" + encodeURIComponent(d.id) + "/schedule", { at: null }); await afterStatusChange("Schedule cancelled. The video stays approved."); }
+      catch (e) { toast(e.message); }
+    }, { yes: "Cancel schedule" });
     const pb = $("#publish-now", el);
     if (pb) pb.onclick = (ev) => {
       const tr = (el.querySelector("input[name=trial]:checked") || {}).value || "off";
@@ -1243,8 +1295,8 @@
         "<div class=\"btn-row\"><span id=\"use-final-wrap\"><button class=\"btn btn-small\" id=\"use-final\" type=\"button\" hidden>Use as final</button></span>" +
         "<a class=\"btn btn-small btn-ghost\" id=\"video-open\" href=\"" + esc(curV.url) + "\" target=\"_blank\" rel=\"noopener\">Open in new tab ↗</a><button class=\"btn btn-small\" type=\"button\" id=\"video-share\">Share…</button></div></div>" +
         "<div>" + (d.needs_what === "review_video" ? "<div class=\"btn-row\"><button class=\"btn btn-small\" type=\"button\" data-tg-send>📲 Send to Telegram</button></div>" : "") + gateHtml("video", "Video", st.video_review,
-          d.stage_index < STAGES.indexOf("video") ? "No render reviewed yet." : "Watch the final render with sound. " + (d.purana ? (st.posted_at ? "Already posted." : "<b>Approve &amp; post</b> publishes it to " + esc(chName()) + " right away. <b>Approve only</b> keeps it ready to post: " + (d.daily_post ? "the daily posting job posts it at " + esc(d.daily_post) + " (next in line), or press Publish now on the Publish tab." : "post it from the Publish tab when you're ready.")) : "Approving lets you make the post kit."), d.stage === "review" || d.stage_index >= STAGES.indexOf("video"),
-          d.purana && !st.posted_at ? { post: true, trial: ((st.publish || {}).trial) || d.trial_default || "off" } : null) +
+          d.stage_index < STAGES.indexOf("video") ? "No render reviewed yet." : "Watch the final render with sound. " + (d.purana ? (st.posted_at ? "Already posted." : "<b>Approve &amp; post</b> publishes it to " + esc(chName()) + " right away. <b>Approve &amp; schedule</b> posts it at a date and time you pick. <b>Approve only</b> keeps it ready to post: " + (d.daily_post ? "the daily posting job posts it at " + esc(d.daily_post) + " (next in line), or press Publish now on the Publish tab." : "post it from the Publish tab when you're ready.")) : "Approving lets you make the post kit."), d.stage === "review" || d.stage_index >= STAGES.indexOf("video"),
+          d.purana && !st.posted_at ? { post: true, trial: ((st.publish || {}).trial) || d.trial_default || "off", daily: d.daily_post, scheduled: (st.publish || {}).scheduled_at } : null) +
         historyHtml(st.history) + "</div></div>";
     } else {
       html += "<div class=\"panel gate\"><h2>Video</h2><p class=\"muted\">No video rendered yet." +
@@ -1253,6 +1305,24 @@
     }
     el.innerHTML = html;
 
+    $$("[data-approve-schedule]", el).forEach((b) => {
+      const id = "sched-" + b.dataset.approveSchedule;
+      b.onclick = () => { const box = $("#" + id, el); box.hidden = false; $("input", box).focus(); };
+      const cancel = $("#" + id + "-cancel", el);
+      if (cancel) cancel.onclick = () => { $("#" + id, el).hidden = true; };
+      const go = $("#" + id + "-go", el);
+      if (go) go.onclick = () => {
+        const at = readSchedule(el, id);
+        if (!at) return;
+        const tr = ($("#approve-trial", el) || {}).value || "off";
+        if (st.video_review && st.video_review.state === "approved") {
+          go.disabled = true;
+          POST("/api/episode/" + encodeURIComponent(d.id) + "/schedule", { at, trial: tr })
+            .then((r) => afterStatusChange("Scheduled: posts " + fmtDate(r.scheduled_at) + "."))
+            .catch((e) => { toast(e.message); go.disabled = false; });
+        } else submitReview(b.dataset.approveSchedule, "approved", "", go, { schedule_at: at, trial: tr });
+      };
+    });
     $$("[data-approve]", el).forEach((b) => { b.onclick = () => submitReview(b.dataset.approve, "approved", "", b); });
     $$("[data-approve-only]", el).forEach((b) => { b.onclick = () => submitReview(b.dataset.approveOnly, "approved", "", b, { publish: false }); });
     $$("[data-approve-post]", el).forEach((b) => {
@@ -1322,11 +1392,14 @@
         "</select><small class=\"muted\">Only for Approve &amp; post. Cannot be changed after posting.</small></div>" : "") +
       (active ? "<div class=\"btn-row\">" +
         (post ? "<span id=\"approve-post-wrap\"><button class=\"btn btn-green\" type=\"button\" data-approve-post=\"" + gate + "\">Approve &amp; post</button></span>" +
+          "<button class=\"btn\" type=\"button\" data-approve-schedule=\"" + gate + "\">" + (post.scheduled ? "Change scheduled time" : "Approve &amp; schedule") + "</button>" +
           "<button class=\"btn btn-ghost\" type=\"button\" data-approve-only=\"" + gate + "\">" + (r.state === "approved" ? "Approved (post later)" : "Approve only") + "</button>"
         : "<button class=\"btn btn-green\" type=\"button\" data-approve=\"" + gate + "\">" +
         (r.state === "approved" ? "Approve again" : "Approve " + label.toLowerCase()) + "</button>") +
         "<button class=\"btn btn-red\" type=\"button\" data-changes=\"" + gate + "\">Request changes</button>" +
         "<button class=\"btn btn-ghost btn-reject\" type=\"button\" data-reject=\"" + gate + "\">Reject</button></div>" +
+        (post ? (post.scheduled ? "<p class=\"small\">🕒 Scheduled to post <b>" + esc(fmtDate(post.scheduled)) + "</b>. Change or cancel it on the Publish tab.</p>" : "") +
+          scheduleBoxHtml("sched-" + gate, post.daily, post.scheduled ? "Reschedule" : "Approve &amp; schedule", post.scheduled) : "") +
         "<div class=\"note-box\" id=\"note-" + gate + "\" hidden><label for=\"note-text-" + gate + "\">What should change? This goes to Claude in the chat.</label>" +
         "<textarea id=\"note-text-" + gate + "\" placeholder=\"e.g. Scene 4 is too long; cut the jail line.\"></textarea>" +
         "<div class=\"btn-row\" style=\"margin-top:8px\"><button class=\"btn btn-gold\" type=\"button\" data-note-send=\"" + gate + "\">Send changes</button>" +
@@ -1359,6 +1432,7 @@
       await afterStatusChange("Rejected. The episode is off the board (files kept).");
     } else {
       await afterStatusChange(gate === "script" ? "Script approved."
+        : res.scheduled_at ? "Video approved. It posts " + fmtDate(res.scheduled_at) + " (change it on the Publish tab)."
         : res.publishing ? "Video approved. Publishing now (see the Publish tab)."
         : res.publish_error ? "Video approved, but publishing did not start: " + res.publish_error
         : extra && extra.publish === false ? "Video approved, not posted. " + ((state.detail && state.detail.daily_post) ? "The daily posting job takes it, or use the Publish tab." : "Post it from the Publish tab when you're ready.")

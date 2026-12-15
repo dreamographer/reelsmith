@@ -91,8 +91,11 @@ runs one command for another channel. In the dashboard chat the channel is alrea
 4. **Gate 1: the owner approves the storyboard.** That approval authorises production of this episode: clips, sound
    effects from the web, voice, build, render run as one job with no further questions.
 5. **Gate 2: the owner approves the video**, with one of two buttons (dashboard Review tab and Telegram, owner,
-   10 Dec 2026): **Approve & post** publishes it now (normal or trial reel, chosen with the button); **Approve only**
-   keeps it ready, and it posts from the Publish tab or with the daily posting job. `runner.auto_publish` only
+   10 Dec 2026): **Approve & post** publishes it now (normal or trial reel, chosen with the button); **Approve &
+   schedule** posts it at a date and time the owner picks (`status.json` `publish.scheduled_at`, posted by the
+   dashboard's `schedule_loop`; changed or cancelled on the Publish tab; on Telegram the owner replies with a time;
+   owner, 15 Dec 2026); **Approve only** keeps it ready, and it posts from the Publish tab or with the daily posting
+   job, which skips scheduled videos. `runner.auto_publish` only
    applies when an approval comes without that choice.
 6. **Posted.** Stats are pulled on a schedule; cleanup (`tools/cleanup.py`, run by the publish step) deletes the
    episode's videos, audio and pictures for good, its `.trash/` entries too, and keeps only the records: status and

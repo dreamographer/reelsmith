@@ -321,7 +321,7 @@ def derive(ep_id):
     elif videos:
         if video_ok:
             stage = "ready"
-            needs_what = "publish"
+            needs_what = None if (st.get("publish") or {}).get("scheduled_at") else "publish"
         else:
             stage, needs_what = "review", "review_video"
     elif has_vo:
@@ -360,7 +360,7 @@ def derive(ep_id):
             "needs_you": needs_what is not None, "needs_what": needs_what, "metrics_due": due,
             "status": st, "videos": videos, "final_video_name": fv, "purana": purana,
             "frames_done": frames_done, "clips_done": clips_done, "n_scenes": len(scenes),
-            "style": episode_style(ep_id)}
+            "style": episode_style(ep_id), "scheduled_at": (st.get("publish") or {}).get("scheduled_at")}
 
 
 def episode_style(ep_id):
@@ -490,7 +490,7 @@ def episode_summary(ep_id):
             "needs_you": x["needs_you"], "needs_what": x["needs_what"], "updated_at": updated_at(ep_id),
             "thumb": thumb_url(ep_id), "purana": x["purana"], "style": x["style"], "archived": bool(x["status"].get("archived")),
             "final_video": media_url(os.path.join(ROOT, ep_id, fv)) if fv else None,
-            "posted_at": x["status"].get("posted_at"),
+            "posted_at": x["status"].get("posted_at"), "scheduled_at": x["scheduled_at"],
             "views": next((m.get("views") for m in reversed(x["status"].get("metrics") or [])
                            if m.get("views") is not None), None)}
 
@@ -1051,6 +1051,12 @@ class Jobs:
             except OSError:
                 pass
             self._finish(job_id, "failed", error=str(e))
+            if action == "publish" and body.get("scheduled") and TG and TG.status()["paired"]:
+                try:
+                    TG.send(f"⚠️ The scheduled post of “{episode_title(ep)}” failed: {str(e)[:300]}\n\n"
+                            "It was not posted. Open the dashboard's Publish tab to try again or choose a new time.")
+                except Exception:
+                    pass
 
     def stop(self, job_id):
         """The owner's Stop button: end a running job and every program it started. Paid renders already submitted
@@ -1368,7 +1374,10 @@ class Handler(BaseHTTPRequestHandler):
         if what == "review":
             pub = body.get("publish")
             return review_episode(ep, body.get("gate"), body.get("state"), str(body.get("note") or ""),
-                                  publish=(bool(pub) if pub is not None else None), trial=body.get("trial") or None)
+                                  publish=(bool(pub) if pub is not None else None), trial=body.get("trial") or None,
+                                  schedule_at=body.get("schedule_at") or None)
+        if what == "schedule":                            # post an approved video at a time the owner picks; at=null cancels
+            return set_schedule(ep, body.get("at") or None, trial=body.get("trial") or None)
         if what == "stop":                                # everything Claude and the jobs are doing on this episode
             return stop_episode(ep)
         if what == "auto-resume":                         # automation carries on with an episode it had stopped on
@@ -1662,11 +1671,17 @@ def setup_start():
     return {"ok": True, "started": True}
 
 
-def review_episode(ep, gate, state, note="", publish=None, trial=None):
+def review_episode(ep, gate, state, note="", publish=None, trial=None, schedule_at=None):
     """One place for review decisions: dashboard buttons and Telegram both call this.
     Video approval: publish=True posts it now (the owner pressed "Approve & post"), publish=False only approves
     ("Approve only"; the owner posts later from the Publish tab). publish=None (no explicit choice) falls back to
-    runner.auto_publish. trial ("off", "manual", "auto") is the owner's normal/trial choice made with the button."""
+    runner.auto_publish. trial ("off", "manual", "auto") is the owner's normal/trial choice made with the button.
+    schedule_at (ISO time): "Approve & schedule": approved now, posted by schedule_loop at that time."""
+    if schedule_at is not None:
+        if gate != "video" or state != "approved":
+            raise ApiError(400, "only an approved video can be scheduled")
+        schedule_at = schedule_time(schedule_at)
+        publish = False
     if gate not in ("script", "video"):
         raise ApiError(400, "gate must be script or video")
     if state not in ("approved", "changes", "pending", "rejected"):
@@ -1688,6 +1703,8 @@ def review_episode(ep, gate, state, note="", publish=None, trial=None):
     if state == "rejected":
         skip_topic_for_episode(ep)
     out = dict(out)
+    if schedule_at:
+        out = dict(set_schedule(ep, schedule_at, via="approval"), **{k: v for k, v in out.items() if k != "ok"})
     if state == "approved" and is_purana(ep):
         rc = (load_settings().get("runner") or {})
         if gate == "video" and publish is None:
@@ -1721,6 +1738,171 @@ def tg_approve(ep, gate, trial=None, publish=True):
     if gate == "video" and trial in ("off", "manual", "auto"):
         update_status(ep, lambda s_: s_.setdefault("publish", {}).__setitem__("trial", trial), event="publish:trial", note=f"{trial}, via Telegram")
     review_episode(ep, gate, "approved", "via Telegram", publish=(publish if gate == "video" else None))
+
+
+SCHEDULE_LATE_HOURS = 6        # a scheduled post the dashboard missed by more than this (it was off) is not posted late
+
+
+def schedule_time(at):
+    """Check an ISO time for a scheduled post and return it in this computer's time zone."""
+    d = parse_iso(at)
+    if not d:
+        raise ApiError(400, "Choose a date and time for the post.")
+    if d < now() + timedelta(minutes=2):
+        raise ApiError(400, "Choose a time at least a few minutes from now.")
+    if d > now() + timedelta(days=60):
+        raise ApiError(400, "Choose a time within the next 60 days.")
+    return d.astimezone(IST).isoformat(timespec="seconds")
+
+
+def set_schedule(ep, at, trial=None, via="dashboard"):
+    """Owner's scheduled post (owner, 15 Dec 2026): an approved video posts at publish.scheduled_at (schedule_loop).
+    at=None cancels. The daily posting job and the automation leave a scheduled video alone."""
+    if trial not in (None, "off", "manual", "auto"):
+        raise ApiError(400, "trial must be off, manual or auto")
+    st = load_status(ep)
+    if st.get("posted_at"):
+        raise ApiError(409, "Already posted.")
+    if at is None:
+        if (st.get("publish") or {}).get("scheduled_at"):
+            update_status(ep, lambda s_: s_.setdefault("publish", {}).pop("scheduled_at", None), event="publish:unscheduled", note=via)
+            runner_log(f"{ep}: scheduled post cancelled ({via})")
+        return {"ok": True, "scheduled_at": None}
+    if (st.get("video_review") or {}).get("state") != "approved" or st.get("rejected"):
+        raise ApiError(400, "Approve the video first (Review tab).")
+    when = schedule_time(at)
+
+    def f(s_):
+        p = s_.setdefault("publish", {})
+        p["scheduled_at"] = when
+        p.pop("schedule_missed", None)
+        if trial:
+            p["trial"] = trial
+    update_status(ep, f, event="publish:scheduled", note=when + (f", {trial}" if trial and trial != "off" else "") + f" ({via})")
+    runner_log(f"{ep}: post scheduled for {when} ({via})")
+    return {"ok": True, "scheduled_at": when}
+
+
+def parse_when(text, base=None):
+    """The owner's typed time on Telegram, in this computer's time zone: "18:30", "6:30 pm", "tomorrow 9am",
+    "16 Dec 18:30", "Dec 16 6pm", "2026-12-16 18:30". A bare time already past today means tomorrow."""
+    t = base or now()
+    s = re.sub(r"\s+", " ", str(text).strip().lower().replace(",", " ")).strip()
+    m = re.search(r"(?:\bat )?(\d{1,2})(?:[:.](\d{2}))? ?(am|pm)?$", s)
+    if not m or (m.group(2) is None and m.group(3) is None):
+        return None
+    hh, mm, ap = int(m.group(1)), int(m.group(2) or 0), m.group(3)
+    if ap:
+        if not 1 <= hh <= 12:
+            return None
+        hh = hh % 12 + (12 if ap == "pm" else 0)
+    if hh > 23 or mm > 59:
+        return None
+    day_s = s[:m.start()].strip()
+    months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    today = t.date()
+    if day_s in ("", "today"):
+        day, roll = today, day_s == ""
+    elif day_s in ("tomorrow", "tmrw", "tom"):
+        day, roll = today + timedelta(days=1), False
+    else:
+        roll = False
+        try:
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day_s):
+                day = datetime.strptime(day_s, "%Y-%m-%d").date()
+            else:
+                a = re.fullmatch(r"(\d{1,2}) ([a-z]{3})[a-z]*", day_s) or None
+                b = re.fullmatch(r"([a-z]{3})[a-z]* (\d{1,2})", day_s) or None
+                c = re.fullmatch(r"(\d{1,2})/(\d{1,2})", day_s) or None
+                if a and a.group(2) in months:
+                    dd, mo = int(a.group(1)), months.index(a.group(2)) + 1
+                elif b and b.group(1) in months:
+                    dd, mo = int(b.group(2)), months.index(b.group(1)) + 1
+                elif c:
+                    dd, mo = int(c.group(1)), int(c.group(2))
+                else:
+                    return None
+                day = today.replace(month=mo, day=dd)
+                if day < today:
+                    day = day.replace(year=today.year + 1)
+        except ValueError:
+            return None
+    d = datetime(day.year, day.month, day.day, hh, mm, tzinfo=IST)
+    if roll and d <= t:
+        d += timedelta(days=1)
+    return d
+
+
+def tg_schedule(ep, text):
+    """Telegram "Approve & schedule": the owner replied with a time. Returns a line for the reply."""
+    d = parse_when(text)
+    if not d:
+        raise RuntimeError("I could not read that time. Try “18:30”, “tomorrow 9am” or “16 Dec 18:30”.")
+    st = load_status(ep)
+    if st.get("posted_at"):
+        raise RuntimeError("already posted")
+    try:
+        if (st.get("video_review") or {}).get("state") == "approved":
+            set_schedule(ep, d.isoformat(), via="Telegram")
+        else:
+            if not derive(ep)["videos"]:
+                raise RuntimeError("no video rendered yet")
+            review_episode(ep, "video", "approved", "via Telegram", schedule_at=d.isoformat())
+    except ApiError as e:
+        raise RuntimeError(e.args[0] if e.args else str(e))
+    tr = (load_status(ep).get("publish") or {}).get("trial") or (load_settings().get("publish") or {}).get("trial") or "off"
+    kind = {"off": "normal reel", "manual": "trial reel (you share it later)", "auto": "trial reel (auto-share)"}[tr if tr in ("off", "manual", "auto") else "off"]
+    return f"{d.strftime('%a %d %b, %H:%M')} {d.strftime('%Z') or ''}".strip() + f", as a {kind}"
+
+
+_sched_waits = {}
+
+
+def schedule_tick():
+    """Post every approved video whose scheduled time has come (checked each minute by schedule_loop)."""
+    t = now()
+    for ep in list_episode_ids():
+        st = load_status(ep)
+        at = parse_iso((st.get("publish") or {}).get("scheduled_at") or "")
+        if not at or at > t:
+            continue
+        if st.get("posted_at") or st.get("rejected") or st.get("archived") or (st.get("video_review") or {}).get("state") != "approved":
+            update_status(ep, lambda s_: s_.setdefault("publish", {}).pop("scheduled_at", None), event="publish:unscheduled",
+                          note="no longer an approved, unposted video")
+            continue
+        if t - at > timedelta(hours=SCHEDULE_LATE_HOURS):
+            def miss(s_, at=at):
+                p = s_.setdefault("publish", {})
+                p.pop("scheduled_at", None)
+                p["schedule_missed"] = at.isoformat(timespec="seconds")
+            update_status(ep, miss, event="publish:schedule_missed", note=at.isoformat(timespec="seconds"))
+            runner_log(f"{ep}: scheduled post at {at.isoformat(timespec='minutes')} missed (dashboard was not running); not posted")
+            if TG and TG.status()["paired"]:
+                TG.send(f"⏰ “{episode_title(ep, st)}” was scheduled for {at.strftime('%d %b %H:%M')}, but the dashboard was not running "
+                        "then. It was not posted. Choose a new time on the dashboard's Publish tab.")
+            continue
+        try:
+            JOBS.start({"action": "publish", "episode": ep, "confirm": True, "scheduled": True})
+        except ApiError as e:                         # another job is running on this episode: try again next minute
+            if _sched_waits.get(ep) != str(e):
+                _sched_waits[ep] = str(e)
+                runner_log(f"{ep}: scheduled post waits: {e}")
+            continue
+        _sched_waits.pop(ep, None)
+        update_status(ep, lambda s_: s_.setdefault("publish", {}).pop("scheduled_at", None), event="publish:scheduled_start",
+                      note=at.isoformat(timespec="seconds"))
+        runner_log(f"{ep}: scheduled post started")
+
+
+def schedule_loop():
+    import time
+    time.sleep(20)
+    while True:
+        try:
+            schedule_tick()
+        except Exception as e:  # never kill the dashboard over this
+            print(f"schedule_loop: {e}", file=sys.stderr)
+        time.sleep(60)
 
 
 def tg_changes(ep, gate, note):
@@ -2699,12 +2881,13 @@ def main():
     CHAT = chat.ChatManager(ENGINE, DATA, env=ENV)
     srv = Server((a.host, a.port), Handler)
     global TG
-    TG = telegram_bot.TelegramBot(ROOT, DATA, {"approve": tg_approve, "changes": tg_changes, "log": runner_log,
+    TG = telegram_bot.TelegramBot(ROOT, DATA, {"approve": tg_approve, "changes": tg_changes, "log": runner_log, "schedule": tg_schedule,
                                                "decline": lambda e: review_episode(e, "video", "rejected", "declined via Telegram"),
                                                "title": lambda e: episode_title(e, load_status(e)), "waiting": tg_waiting},
                                   name=CHANNEL_NAME, engine=ENGINE)
     if not a.no_loops:
         threading.Thread(target=daily_instagram, daemon=True).start()
+        threading.Thread(target=schedule_loop, daemon=True).start()
         threading.Thread(target=metrics_sync, daemon=True).start()
         threading.Thread(target=runner_loop, daemon=True).start()
         threading.Thread(target=TG.loop, daemon=True).start()

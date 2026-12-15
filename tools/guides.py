@@ -70,7 +70,7 @@ GUIDES = {
         "steps": [
             "Make an account on Moda and add credits. One frame costs about 10 credits, one AI clip about 100.",
             "Install the Moda command line tool with the install command shown in your Moda account.",
-            "In a terminal run `moda login` and finish the login in the browser.",
+            "In a terminal run `moda auth login` and finish the login in the browser. On a computer with no browser (a server you reach over SSH) run `moda auth login --paste` instead: open the link it prints on any computer, copy the key the page shows once, and paste it at the hidden prompt.",
             "Run `moda doctor`. It should say you are logged in.",
             "Restart this app: `python start.py --restart`. The image styles then appear in the style picker.",
         ],

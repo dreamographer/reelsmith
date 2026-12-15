@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 
-from _paths import CHANNEL as TOP, brand, channel_info, chrome, exe, own
+from _paths import CHANNEL as TOP, brand, channel_info, chrome, exe, h264, own
 
 EP = sys.argv[1]
 ROOT = TOP / EP
@@ -165,7 +165,7 @@ try:
         else:
             src = tmp / "blank.png"
         (fr / f"{i:05d}.png").symlink_to(src)
-    # 3. video in 10 s chunks with the Mac's hardware H.264 encoder (4x faster than libx264, little CPU) (one long pass buffers caption frames in RAM and the Mac swaps: 20+ min), joined
+    # 3. video in 10 s chunks with h264() (the Mac's hardware encoder there: 4x faster than libx264, little CPU) (one long pass buffers caption frames in RAM and the Mac swaps: 20+ min), joined
     #    without re-encoding, then the audio added with the video copied
     if __import__("os").environ.get("FAST_DRY"):  # test captions only: no video, status untouched
         raise SystemExit("dry: " + str(tmp))
@@ -188,7 +188,7 @@ try:
             last = "vend"
         seg = tmp / f"seg{k:03d}.mp4"
         subprocess.run([exe("ffmpeg"), "-y", "-loglevel", "error"] + ins + ["-filter_complex", ";".join(fc), "-map", f"[{last}]",
-                        "-frames:v", str(nf), "-r", "30", "-c:v", "h264_videotoolbox", "-b:v", "14M", "-g", "60",
+                        "-frames:v", str(nf), "-r", "30", *h264("14M"), "-g", "60",
                         "-pix_fmt", "yuv420p", "-an", str(seg)], check=True)
         segs.append(seg)
         print(f"  chunk {k + 1}/{(total + CH - 1) // CH}", flush=True)

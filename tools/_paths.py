@@ -95,6 +95,16 @@ def exe(name):
     return shutil.which(name) or name
 
 
+def h264(bitrate):
+    """ffmpeg arguments for an H.264 video stream at about this bitrate ("14M"). The Mac's hardware encoder there
+    (fast, little CPU); libx264 elsewhere, because h264_videotoolbox exists only on macOS."""
+    import sys
+    if sys.platform == "darwin":
+        return ["-c:v", "h264_videotoolbox", "-b:v", bitrate]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-b:v", bitrate, "-maxrate", bitrate,
+            "-bufsize", f"{2 * int(bitrate.rstrip('M'))}M"]
+
+
 def funnel_host():
     """This computer's public Tailscale Funnel name (box.tailnet.ts.net) when Funnel is switched on for it, else None.
     Used to offer a reel to Instagram from a fixed address instead of a brand-new Cloudflare quick-tunnel name."""

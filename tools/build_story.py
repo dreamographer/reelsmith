@@ -17,7 +17,7 @@ import shutil
 import subprocess
 import sys
 
-from _paths import CHANNEL, brand, channel_info, exe, own
+from _paths import CHANNEL, brand, channel_info, exe, h264, own
 
 ROOT = CHANNEL / sys.argv[1]
 # caption font: the channel's (settings.json captions.font), else by its language; it was Malayalam for every channel
@@ -85,7 +85,7 @@ for i, (a, b) in (enumerate(bounds, start=1) if REBUILD_BG else []):
     out = seg_dir / f"s{i:02d}.mp4"
     vf = (f"setpts={slow:.4f}*PTS,fps={FPS},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
           f"tpad=stop_mode=clone:stop_duration={max(0, need - dur * slow) + 0.1:.2f},trim=0:{need:.3f},setpts=PTS-STARTPTS,format=yuv420p")
-    subprocess.run([exe("ffmpeg"), "-y", "-loglevel", "error", "-i", str(src), "-vf", vf, "-an", "-c:v", "h264_videotoolbox", "-b:v", "20M", str(out)], check=True)
+    subprocess.run([exe("ffmpeg"), "-y", "-loglevel", "error", "-i", str(src), "-vf", vf, "-an", *h264("20M"), str(out)], check=True)
     segs.append((out, need))
 cmd, fc, last, t = [exe("ffmpeg"), "-y", "-loglevel", "error"], [], "[0:v]", 0.0
 for s, _ in segs:
@@ -95,8 +95,8 @@ for i in range(1, len(segs)):
     fc.append(f"{last}[{i}:v]xfade=transition=fade:duration={XF}:offset={t:.3f}[x{i}]")
     last = f"[x{i}]"
 if REBUILD_BG:
-  subprocess.run(cmd + ["-filter_complex", ";".join(fc), "-map", last, "-t", str(END), "-r", str(FPS), "-c:v", "h264_videotoolbox",
-                      "-b:v", "20M", "-pix_fmt", "yuv420p", str(ROOT / "assets/bg.mp4")], check=True)
+  subprocess.run(cmd + ["-filter_complex", ";".join(fc), "-map", last, "-t", str(END), "-r", str(FPS), *h264("20M"),
+                      "-pix_fmt", "yuv420p", str(ROOT / "assets/bg.mp4")], check=True)
 shutil.rmtree(seg_dir, ignore_errors=True)
 
 # ---------- audio bed: music (ducked hard) + scene sound effects (ducked lightly) ----------

@@ -204,7 +204,7 @@ Rules for a film-style episode:
 
 The owner uploads a face sheet: a grid of portraits of one person, one expression each, on a plain light background
 (the dashboard's Characters panel shows a prompt to make one with any image tool). `tools/faces.py` cuts every face
-with its neck and a round bottom, adds a torn off-white paper edge and puts all of them on one frame, so swapping
+along the jaw (face and hair only, no neck; owner, 17 Dec 2026), adds a torn off-white paper edge and puts all of them on one frame, so swapping
 expressions never moves the head. The owner checks the faces and switches off any bad one (a watermark, a bad cut).
 
 - **Where a set lives**: the owner chooses at upload. `channels/<slug>/brand/faces/<NAME>/` for every episode of the

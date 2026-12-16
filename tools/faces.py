@@ -6,6 +6,7 @@ usage: python reel.py faces add <sheet.png|jpg|webp> --name HOST [--episode eNNN
        python reel.py faces on   HOST tired [--episode eNNN-slug]
        python reel.py faces remove HOST [--episode eNNN-slug]         # to the channel's .trash/, never deleted
        python reel.py faces kit eNNN-slug                             # set up storyboard/film/ for a facecut episode
+       python reel.py faces recut [--episode eNNN-slug]               # cut every set again from its sheet (after a cutter change)
 
 Where a set lives (the owner chooses when uploading):
     channel:  channels/<slug>/brand/faces/<NAME>/      every episode of this channel can use it
@@ -15,7 +16,7 @@ face.json {"name", "scope", "expressions": [...], "off": [...], "added", "size":
 
 The sheet: a grid of portraits of ONE person on a plain light background, one expression per cell, read left to
 right, top to bottom in the order of STANDARD (or --names). Cells are found on their own; each head is cut by colour
-against its cell's background, the bottom is rounded under the jaw so the neck stays and the shoulders go, and a
+against its cell's background, the bottom follows the jaw (face and hair only, no neck), and a
 torn off-white paper edge is added. Only numpy, scipy and Pillow: nothing to install.
 """
 import argparse
@@ -100,8 +101,9 @@ def _cells(img):
     return [b for r in rows for b in sorted(r, key=lambda b: b[0])]
 
 
-def _cut(cell, seed):
-    """One portrait cell -> RGBA head with neck, round bottom and a torn paper edge (cell is upscaled 2x first)."""
+def _prep(cell):
+    """A portrait cell (upscaled 2x) separated from its plain background: (rgb array, foreground mask, colour
+    distance from the background, threshold)."""
     cell = cell.convert("RGB")
     cell = cell.resize((cell.width * 2, cell.height * 2), Image.LANCZOS)
     a = np.asarray(cell).astype(np.float32)
@@ -118,22 +120,54 @@ def _cut(cell, seed):
     seeds[:m] = True
     seeds[:half, :m] = seeds[:half, -m:] = True
     lab, _ = ndimage.label(near)
-    bgmask = np.isin(lab, np.unique(lab[seeds & near]))
-    fg = ~bgmask
+    fg = ~np.isin(lab, np.unique(lab[seeds & near]))
     lab, n = ndimage.label(fg)
     if n == 0:
         raise ValueError("nothing found in a cell")
     fg = lab == (1 + int(np.argmax(ndimage.sum(fg, lab, range(1, n + 1)))))
-    fg = ndimage.binary_fill_holes(fg)
-    # round bottom under the jaw: find the narrowest row (the neck) in the lower half, keep a disc below it
-    widths = fg.sum(1)
-    lo, hi = int(0.50 * H), int(0.82 * H)
-    yn = lo + int(np.argmin(np.where(widths[lo:hi] > 0, widths[lo:hi], 10 ** 6)))
-    xs = np.where(fg[yn])[0]
+    return a, ndimage.binary_fill_holes(fg), dist, T
+
+
+def _chin(a, fg):
+    """(centre x, chin y, top of the hair y). The chin is where the darkest band below the mouth (a beard, or the
+    shadow under the chin) ends and the brighter neck begins, read down the middle of the face."""
+    H, W = fg.shape
+    rows = np.where(fg.any(1))[0]
+    top = int(rows.min()) if len(rows) else 0
+    xs = np.where(fg[int(0.5 * H)])[0]
     cx = (xs.min() + xs.max()) / 2 if len(xs) else W / 2
-    cy, r = yn - 0.056 * H, 0.177 * H
+    bw = max(3, int(0.06 * W))
+    band = a.mean(-1)[:, max(0, int(cx) - bw):int(cx) + bw].mean(1)
+    band = ndimage.gaussian_filter1d(band, max(1.0, H * 0.006))
+    lo, hi = int(0.60 * H), int(0.90 * H)
+    ymin = lo + int(np.argmin(band[lo:hi]))
+    neck = band[min(H - 1, ymin + int(0.05 * H))]
+    thr = band[ymin] + 0.5 * (neck - band[ymin])
+    yc = ymin
+    while yc < hi and band[yc] < thr:
+        yc += 1
+    return cx, yc, top
+
+
+def _jaw(fg, cx, yc, top):
+    """Alpha multiplier keeping the head above the jaw: hair, ears, face and beard; no neck, no shoulders. The jaw is a
+    U from the chin up to the jaw corners (a quarter of the head's height above the chin, at the sides of the face);
+    beyond the jaw's width the cut is level with the corners, so the hair keeps its own shape."""
+    H, W = fg.shape
+    yj = int(yc - 0.24 * (yc - top))
+    row = np.where(fg[yj])[0]
+    hw = ((row.max() - row.min()) / 2 if len(row) else 0.3 * W) * 0.93
     yy, xx = np.mgrid[:H, :W].astype(np.float32)
-    keep = np.where(yy < cy + 0.022 * H, 1.0, np.clip((r - np.hypot(xx - cx, yy - cy)) / 2.5, 0, 1))
+    u = np.minimum(np.abs(xx - cx) / hw, 1.0)
+    curve = yc - (yc - yj) * np.power(u, 3.2)
+    return np.clip((curve - yy) / 2.0, 0, 1)
+
+
+def _cut(prep, chin, seed):
+    """One prepared cell -> RGBA head (face and hair, cut along the jaw) with a torn off-white paper edge."""
+    a, fg, dist, T = prep
+    H, W = fg.shape
+    keep = _jaw(fg, *chin)
     soft = np.clip((dist - T * 0.55) / (T * 0.9), 0, 1)                 # soft edge from the colour distance
     alpha = np.where(fg, np.maximum(soft, ndimage.binary_erosion(fg, iterations=2)), 0) * keep
     solid = alpha > 0.5
@@ -168,11 +202,21 @@ def add(sheet, name, ep=None, names=None):
     names = [n.strip().lower() for n in names] if names else STANDARD[:len(boxes)]
     if len(names) < len(boxes):
         names += [f"face{i + 1}" for i in range(len(names), len(boxes))]
-    heads = {}
-    for i, (b, n) in enumerate(zip(boxes, names)):
+    preps = []
+    for b in boxes:
         x0, y0, x1, y1 = b
         inset = max(2, int(0.01 * (x1 - x0)))
-        heads[n] = _cut(img.crop((x0 + inset, y0 + inset, x1 - inset, y1 - inset)), seed=7 + i)
+        preps.append(_prep(img.crop((x0 + inset, y0 + inset, x1 - inset, y1 - inset))))
+    # the chin sits at about the same height in every portrait of one sheet: a face whose chin was misread (a watermark,
+    # a hand, a collar) takes the sheet's median instead of stretching the shared frame below everybody's chin
+    chins = [_chin(p[0], p[1]) for p in preps]
+    rel = np.median([c[1] / p[1].shape[0] for c, p in zip(chins, preps)])
+    heads = {}
+    for i, (p, c, n) in enumerate(zip(preps, chins, names)):
+        H = p[1].shape[0]
+        if abs(c[1] / H - rel) > 0.035:
+            c = (c[0], int(rel * H), c[2])
+        heads[n] = _cut(p, c, seed=7 + i)
     # one shared frame for every expression, so swapping faces never moves the head
     bbs = [h.getbbox() for h in heads.values() if h.getbbox()]
     big = max(h.size for h in heads.values())
@@ -194,6 +238,45 @@ def add(sheet, name, ep=None, names=None):
             "added": dt.datetime.now().isoformat(timespec="seconds"), "size": list(size)}
     (dest / "face.json").write_text(json.dumps(info, indent=1))
     return info
+
+
+def recut(ep=None):
+    """Cut every face set again from its saved sheet with the current cutter (the channel's, or one episode's own),
+    keeping each set's name, scope and switched-off faces; then refresh the faces of every unposted facecut episode
+    that already has its page. Returns the names re-cut."""
+    import tempfile
+    done = []
+    for name, info in sets(ep).items():
+        if ep and info["scope"] != "episode":
+            continue
+        d = pathlib.Path(info["dir"])
+        sheet = next((f for f in d.iterdir() if f.name.startswith("sheet.")), None)
+        if not sheet:
+            print(f"{name}: no saved sheet, left as it is")
+            continue
+        old = json.loads((d / "face.json").read_text())
+        with tempfile.TemporaryDirectory() as td:
+            src = pathlib.Path(td) / sheet.name
+            shutil.copy2(sheet, src)
+            new = add(src, name, ep if info["scope"] == "episode" else None, old.get("expressions"))
+        nd = pathlib.Path(sets(ep)[name]["dir"])
+        f = json.loads((nd / "face.json").read_text())
+        f["off"] = [e for e in f["expressions"] if e in set(old.get("off", []))]
+        (nd / "face.json").write_text(json.dumps(f, indent=1))
+        done.append(name)
+    if HAS_CHANNEL:
+        for e in sorted(CHANNEL.glob("e[0-9][0-9][0-9]-*")):
+            st, film = e / "storyboard" / "style.txt", e / "storyboard" / "film" / "faces"
+            if not (st.is_file() and st.read_text().strip() == "facecut" and film.is_dir()):
+                continue
+            try:
+                posted = json.loads((e / "status.json").read_text()).get("posted_at")
+            except (OSError, ValueError):
+                posted = None
+            if not posted:
+                kit(e.name)
+                print(f"{e.name}: faces refreshed in storyboard/film/ (render its clips again to see them)")
+    return done
 
 
 def toggle(name, expr, on, ep=None):
@@ -291,6 +374,7 @@ def main():
         p = sub.add_parser(c); p.add_argument("name"); p.add_argument("expr"); p.add_argument("--episode")
     p = sub.add_parser("remove"); p.add_argument("name"); p.add_argument("--episode")
     p = sub.add_parser("kit"); p.add_argument("episode"); p.add_argument("--force", action="store_true")
+    p = sub.add_parser("recut"); p.add_argument("--episode")
     a = ap.parse_args()
     if a.cmd == "add":
         info = add(a.sheet, a.name, a.episode, a.names.split(",") if a.names else None)
@@ -309,6 +393,9 @@ def main():
         print(f"{a.name.upper()}: off = {', '.join(f['off']) or '-'}")
     elif a.cmd == "remove":
         print(f"moved to {remove(a.name, a.episode)}")
+    elif a.cmd == "recut":
+        r = recut(a.episode)
+        print(f"re-cut: {', '.join(r) or 'nothing'}")
     elif a.cmd == "kit":
         r = kit(a.episode, a.force)
         print(f"kit ready in {r['film']}: faces {', '.join(f'{n} ({len(v['expressions'])})' for n, v in r['faces'].items())}")

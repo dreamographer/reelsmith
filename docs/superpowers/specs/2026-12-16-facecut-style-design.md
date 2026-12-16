@@ -35,7 +35,7 @@ reaching another channel.
   owner's sheet: 12 expressions, 6x2). Cells are found automatically; names come from the standard order
   NEUTRAL HAPPY LAUGHING SAD ANGRY SURPRISED / CONFUSED EXCITED FEARFUL DISGUSTED TIRED WINK, or from `--names`.
 - **Cutting:** colour key against each cell's own plain background (numpy, scipy, Pillow: already required), largest
-  component, holes filled; then a round bottom under the jaw that keeps the neck and drops the shoulders; a torn
+  component, holes filled; then a cut along the jaw: face and hair only, no neck (owner, 17 Dec 2026; first version kept the neck); a torn
   off-white paper margin; all expressions cropped to one shared frame so swaps never jump. No new program.
 - **Review:** the dashboard shows every cut face; the owner can switch any face off (a watermark, a bad crop).
   `face.json` keeps `off`. A face that is off is never used; the kit falls back to the nearest one (neutral last).

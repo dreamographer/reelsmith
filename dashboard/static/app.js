@@ -1083,7 +1083,7 @@
   const FACE_PROMPT = "A character expression sheet of ONE person: 12 head-and-shoulders portraits in a grid of 6 columns and 2 rows, " +
     "front view, same lighting and clothes in every portrait, a plain light grey studio background inside each portrait, a thin gap of " +
     "plain off-white page between portraits, a label under each: NEUTRAL, HAPPY, LAUGHING, SAD, ANGRY, SURPRISED, CONFUSED, EXCITED, " +
-    "FEARFUL, DISGUSTED, TIRED, WINK. Photorealistic, sharp, the whole head and neck inside each portrait, no watermark, no logo.";
+    "FEARFUL, DISGUSTED, TIRED, WINK. Photorealistic, sharp, the whole head and chin inside each portrait, no watermark, no logo.";
   async function facesPanel(box, epId) {
     let data;
     try { data = await GET("/api/faces" + (epId ? "/" + encodeURIComponent(epId) : "")); }
@@ -1097,7 +1097,7 @@
           (f.off ? "Use" : "Don't use") + "</button></figure>").join("") + "</div></div>";
     box.innerHTML = "<section class=\"panel" + (sets.length ? "" : " gate") + "\"><h2>Characters</h2>" +
       "<p class=\"small\">The face-cut collage style shows your own character: a stick figure with a real face that changes expression with the story. " +
-      "Upload a face sheet: a grid of portraits of one person, one expression each, on a plain light background. Each face is cut out with its neck and a paper edge. " +
+      "Upload a face sheet: a grid of portraits of one person, one expression each, on a plain light background. Each face is cut out along the jaw (face and hair only) with a paper edge. " +
       "Check them below and switch off any face with a watermark or a bad cut.</p>" +
       (sets.length ? sets.map(setHtml).join("") : "<p class=\"small\"><b>No characters yet.</b> Videos in this style need at least one face sheet.</p>") +
       "<div class=\"face-up\"><h3>Add a face sheet</h3>" +

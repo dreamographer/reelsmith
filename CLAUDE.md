@@ -43,7 +43,7 @@ Inside `channels/<slug>/`:
 | `CHANNEL.md` | the channel's identity and rules |
 | `settings.json` | voice, schedule (`runner`, `publish`), caption font. The dashboard writes it |
 | `.env` | this channel's keys (Instagram, Telegram). **Never read, print, search or copy it** |
-| `brand/` | the channel's own: `music/` (beds, `library.json`), `voices.json` (the cast: character voices by role), `sounds/`, `endcredit/`, `STORYTELLING.md`, `examples/`, `picture.json` (world, picture rules, people: added to every image and clip prompt), `endcard.json` (title, follow line, handle); `fonts/` adds to the shared fonts |
+| `brand/` | the channel's own: `faces/<NAME>/` (face sets for the `facecut` style, `tools/faces.py`), `music/` (beds, `library.json`), `voices.json` (the cast: character voices by role), `sounds/`, `endcredit/`, `STORYTELLING.md`, `examples/`, `picture.json` (world, picture rules, people: added to every image and clip prompt), `endcard.json` (title, follow line, handle); `fonts/` adds to the shared fonts |
 | `topics/` | `candidates.json`, `shortlist.json`, `calendar.json`, `LEARNINGS.json` |
 | `eNNN-slug/` | one episode (name matches `^e\d{3}-[a-z0-9-]+$`) |
 | `ready-to-post/<episode>/` | post kit: reel, cover, caption, first comment |
@@ -68,6 +68,7 @@ Inside an episode:
 | `storyboard/motion/sNN.json` | what moves in a frame (style `flat-coded`) |
 | `storyboard/code/cast.py`, `sNN.py` | the drawing code (the all-code styles) |
 | `storyboard/film/index.html` + `.js` | the page that draws every scene (the `film-<slug>` styles); `film/check/` holds your own check sheets |
+| `storyboard/faces/<NAME>/` | face sets uploaded for this episode only (style `facecut`); the channel's are in `brand/faces/` |
 | `assets/clips/cNN.mp4`, `assets/audio/vo.mp3`, `data/words.json` | clips, voice, word timings |
 | `eNNN-slug-vN-ig.mp4` | renders; a new render always gets the next free `-vN` |
 | `status.json` | review and posting state |
@@ -135,6 +136,7 @@ Defined in `tools/art_style.py`, described in `brand/ART-STYLE.md`. The owner pi
 | `flat-coded` | image model | coded motion (`tools/code_clips.py`) | yes, frames only |
 | `code` (paper puppet), `shadow` (shadow play), `blockprint` (four-ink print), `papercraft`, `stopmotion`, `collage`, `origami`, `clay` | drawn in code (`tools/puppet.py`) | rendered from the same code | no |
 
+| `facecut` (face-cut collage: the owner's own character from an uploaded face sheet) | one web page per episode with Reelsmith's kit (`brand/examples/facecut/`, `python reel.py faces kit`) | rendered from the same page | no, but needs `python reel.py lemo fetch` |
 | `film-<slug>` (96 styles from the Lemo-Opuscar library: 14 featured story looks such as shadow puppetry, ink wash, woodcut, plus explainers, diagrams, data, documentary, cartoons, print, games…) | one web page per episode in `storyboard/film/`, captured frame by frame (`tools/film_scenes.py`) | rendered from the same page | no, but needs `python reel.py lemo fetch` |
 
 `vendor/lemo-opuscar/` is someone else's library, fetched at a pinned version and not in git. Read its guides, never

@@ -1,6 +1,6 @@
 # ART-STYLE.md: the art styles
 
-Twelve styles exist. An episode uses one, set by a one-word file `eNNN/storyboard/style.txt`. The owner chooses it in the dashboard (Storyboard tab, before the storyboard is made); the list, labels, costs and how each is produced live in `tools/art_style.py` (`STYLES`, `MODES`, `INFO`). Sample pictures for the picker: `brand/style-samples/`.
+Thirteen house styles exist. An episode uses one, set by a one-word file `eNNN/storyboard/style.txt`. The owner chooses it in the dashboard (Storyboard tab, before the storyboard is made); the list, labels, costs and how each is produced live in `tools/art_style.py` (`STYLES`, `MODES`, `INFO`). Sample pictures for the picker: `brand/style-samples/`.
 
 | Style | Look | Frames | Clips | Needs Moda | Episode cost (10 scenes) |
 |---|---|---|---|---|---|
@@ -16,6 +16,7 @@ Twelve styles exist. An episode uses one, set by a one-word file `eNNN/storyboar
 | `clay` | plasticine: rounded shapes, thumb marks, soft sheen, 12 pictures a second | drawn in code | same | no | 0 |
 | `caricature` | oil-paint look, exaggerated characters, real acting | image model | AI image-to-video | yes | about 1,100 |
 | `storybook` | warm painterly storybook, soft cel shading | image model | AI image-to-video | yes | about 1,100 |
+| `facecut` | face-cut collage: the owner's own character as an ink stick figure with real photo heads, in torn paper on a table | one web page, kit `brand/examples/facecut/` | rendered from the same page | no | 0 |
 
 The dashboard lists the Moda styles only while the Moda CLI is installed and logged in; the three code styles are always there.
 
@@ -198,3 +199,27 @@ Rules for a film-style episode:
   `STYLE.md` lists go into `storyboard/film/` too, never into `vendor/`.
 - Not tested yet on a full episode (19 Nov 2026): only the render path was tested, with a small starter scene. The
   82 styles added on 8 Dec 2026 use the same page contract and render path; none has been made into an episode yet.
+
+## `facecut`: face-cut collage with the owner's own character (16 Dec 2026)
+
+The owner uploads a face sheet: a grid of portraits of one person, one expression each, on a plain light background
+(the dashboard's Characters panel shows a prompt to make one with any image tool). `tools/faces.py` cuts every face
+with its neck and a round bottom, adds a torn off-white paper edge and puts all of them on one frame, so swapping
+expressions never moves the head. The owner checks the faces and switches off any bad one (a watermark, a bad cut).
+
+- **Where a set lives**: the owner chooses at upload. `channels/<slug>/brand/faces/<NAME>/` for every episode of the
+  channel, `<episode>/storyboard/faces/<NAME>/` for one episode (it wins over a channel set of the same name).
+  Channel faces never leave their channel.
+- **The look**: a paper table seen from above; torn sheets of flat colour (navy night, teal day, mustard morning,
+  ochre ground) with pale fibre edges, cut edges and soft shadows from a top-left light; characters in warm black ink
+  with the photo head as a cut-out with a white paper margin; job slips, ransom letters, printed photos with white
+  borders; a slow rostrum push. Palette and helpers in `brand/examples/facecut/kit.js` (`K.C`).
+- **Acting**: the face is the performance. Pick the expression from each line's meaning and change it on the word
+  that turns the line. Poses blend, then hold. Pieces slap, slide or drop; nothing fades in.
+- **Making an episode**: `python reel.py faces kit <episode>`, then write the scenes in `storyboard/film/main.js`
+  with the kit (its README), then `python reel.py storyboard <episode>` and `film_scenes --sheet` as for any film
+  style. Rendering uses the film library's capture tools, so the library must be fetched (`python reel.py lemo fetch`).
+- **No face set**: Claude stops and asks the owner to upload one. Full automation picks this style only when the
+  channel has a face set of its own.
+- **Tested** (16 Dec 2026): sheet cutting on the owner's 12-face sheet, the kit through `film_scenes` stills and a
+  6 s clip, upload, on/off and remove in the dashboard. Not yet made into a full episode by the runner.

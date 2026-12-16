@@ -36,6 +36,7 @@ production keep what they have unless the owner asks. Where things live:
 | where topics come from | `topics/sources.json` (format in `docs/TOPICS.md`; `python reel.py scout` reads it) |
 | topic ideas, scores, the queue | `topics/shortlist.json`, `topics/candidates.json`, `topics/calendar.json` |
 | what pictures show and must respect (era and place, people, no-go rules) | `brand/picture.json`: `world`, `rules`, `people`, `sets`. Every image and clip prompt of this channel carries them |
+| the channel's characters for the face-cut style (face sheets) | `brand/faces/<NAME>/` via `python reel.py faces add <image> --name <NAME>` (`--episode <ep>` for one episode only), `faces off|on <NAME> <expression>`, `faces remove <NAME>`; the owner can also do it on the Characters page |
 | which art styles the picker offers | `settings.json` → `"styles": {"show": ["film-whiteboard", "code", …]}` (house style ids in `brand/ART-STYLE.md`, film styles as `film-<slug>` from `python reel.py lemo list`; remove the key to show every style) |
 | default art style for the daily runner | `settings.json` → `runner.style` (`"ask"` or a style id) |
 | caption font, size, weight, word highlight, highlight colour | `settings.json` → `captions` (`font` is a file in `brand/fonts/` or this channel's `brand/fonts/`; `accent` is a colour like `#C6EE4D`) |

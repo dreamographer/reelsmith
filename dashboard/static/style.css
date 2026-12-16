@@ -734,3 +734,17 @@ ol.steps li { margin: 6px 0; }
 .sched-box input[type=datetime-local]{font:inherit;flex:1 1 200px;min-width:200px}
 .sched-box small{display:block;margin-top:4px}
 .sched-on{margin:10px 0}
+
+/* Characters (facecut style): cut faces with on/off */
+.face-set { margin: 14px 0 18px; }
+.face-set h3 { margin: 0; display: flex; gap: 10px; align-items: center; }
+.face-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; margin-top: 10px; }
+.face { margin: 0; background: var(--panel-2); border-radius: var(--r-md); padding: 8px; text-align: center; }
+.face img { width: 100%; aspect-ratio: 360 / 424; object-fit: contain; display: block; }
+.face figcaption { font-size: .78rem; margin: 4px 0 6px; text-transform: capitalize; }
+.face.off img { opacity: .28; filter: grayscale(1); }
+.face-up { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; display: grid; gap: 10px; }
+.face-up label { display: grid; gap: 4px; font-size: .86rem; }
+.face-scope { display: grid; gap: 6px; }
+.face-scope label { display: flex; gap: 8px; align-items: center; }
+.face-prompt { background: var(--panel-2); padding: 10px 12px; border-radius: var(--r-sm); font-size: .8rem; }

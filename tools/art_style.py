@@ -119,6 +119,10 @@ CODE_LOOKS = {"code": "paper", "shadow": "shadow", "blockprint": "blockprint", "
               "stopmotion": "stopmotion", "collage": "collage", "origami": "origami", "clay": "clay"}
 for _code_style in CODE_LOOKS:                            # drawn in code: the prompt blocks are unused
     STYLES[_code_style] = STYLES["flat"]
+# `facecut`: the owner's own character (a face sheet cut by tools/faces.py) as an ink stick figure with photo heads, in a
+# paper collage. Drawn as one web page per episode with Reelsmith's kit (brand/examples/facecut/), captured like a film
+# style. No image model.
+STYLES["facecut"] = STYLES["flat"]
 
 # How each style is produced. frames: "moda" (tools/storyboard.py) | "code" (tools/code_scenes.py --stills).
 # clips: "ai" (image-to-video, tools/clips.py) | "coded" (tools/code_clips.py) | "code" (tools/code_scenes.py --clips).
@@ -136,6 +140,7 @@ MODES = {
     "collage": {"frames": "code", "clips": "code", "look": "collage"},
     "origami": {"frames": "code", "clips": "code", "look": "origami"},
     "clay": {"frames": "code", "clips": "code", "look": "clay"},
+    "facecut": {"frames": "film", "clips": "film", "kit": "facecut"},
 }
 
 # What the dashboard shows on the style picker (order = display order). Costs are for a 10-scene episode, measured
@@ -161,6 +166,9 @@ INFO = [
      "about": "Soft pastel papers with straight folds that catch the light. Calm and gentle."},
     {"id": "clay", "label": "Clay (all code)", "cost": "0 credits",
      "about": "Rounded plasticine shapes with thumb marks and a soft sheen, 12 pictures a second like stop-motion."},
+    {"id": "facecut", "label": "Face-cut collage (your character, all code)", "cost": "0 credits",
+     "about": "Your own character from a face sheet you upload: an ink stick figure with real photo heads that change "
+              "expression with the story, in a torn-paper collage on a table. Upload the sheet under Characters."},
     {"id": "caricature", "label": "Oil-paint caricature", "cost": "about 1,100 credits",
      "about": "Painterly light, exaggerated characters, more acting in the clips. Everyone stays dignified."},
     {"id": "storybook", "label": "Storybook", "cost": "about 1,100 credits",

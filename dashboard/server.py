@@ -11,7 +11,9 @@ import html
 import json
 import mimetypes
 import os
+import base64
 import re
+import tempfile
 import shutil
 import subprocess
 import sys
@@ -384,9 +386,16 @@ def styles_payload():
             out.append({**it, **STYLE_MODES[it["id"]], "sample": f"/lemo-poster/{poster}.jpg", "sample_video": None,
                         "needs_moda": False, "available": True})
             continue
+        avail = moda or not needs_moda
+        if STYLE_MODES[it["id"]].get("kit"):             # house film-route styles render with the film library's tools
+            try:
+                import lemo
+                avail = avail and lemo.ready()
+            except ImportError:
+                avail = False
         out.append({**it, **STYLE_MODES[it["id"]], "sample": media_url(img) if os.path.isfile(img) else None,
                     "sample_video": media_url(vid) if os.path.isfile(vid) else None,
-                    "needs_moda": needs_moda, "available": moda or not needs_moda})
+                    "needs_moda": needs_moda, "available": avail})
     return {"styles": out, "default": STYLE_DEFAULT, "moda": moda}
 
 
@@ -434,6 +443,21 @@ def style_brief(style):
                 "storyboard/code/sNN.py per scene with tools/puppet.py (pattern: brand/examples/code-scene-s03.py). Then run "
                 "python reel.py storyboard <this episode> (it renders the stills), LOOK at every still, and fix the "
                 "drawing until each scene reads clearly before you stop.")
+    elif how.get("kit") == "facecut":
+        txt += (" This is the FACE-CUT COLLAGE style: NO image model, skip storyboard/characters.txt and Moda. The cast are the "
+                "owner's own characters: face sets cut from their face sheets (python reel.py faces list --episode <this episode> "
+                "names them and their expressions). If that list is empty, STOP: say that this style needs a face sheet and that "
+                "the owner can upload one on the Storyboard tab (Characters), and make nothing else. Otherwise run "
+                "python reel.py faces kit <this episode> (it sets up storyboard/film/ with the kit, the faces, fonts and paper), "
+                "then read brand/ART-STYLE.md (Face-cut collage) and storyboard/film/README.md, and write the episode's scenes in "
+                "storyboard/film/main.js with kit.js: ONE page for all scenes (index.html?scene=<n>&dur=<seconds>). Cast the "
+                "characters by their set names; pick each line's expression from the words (a sad line gets a sad face) and "
+                "change it on the word that turns. Compose for upright: figures large in the middle band, nothing important in "
+                "the bottom 420 px where captions go. scenes.json still needs n, vo, en, sfx and a one-line `prompt`. Then run "
+                "python reel.py storyboard <this episode> (it renders the stills) and python reel.py film_scenes <this episode> "
+                "--sheet (one picture a second per scene, in storyboard/film/check/). LOOK at every still and sheet and fix the "
+                "page until each scene reads clearly, the figure acts (anticipation, action, follow-through) and no face is "
+                "cut off or covered, before you stop.")
     elif how["frames"] == "film":
         lib = "vendor/lemo-opuscar"
         txt += (f" This is a FILM style from the Lemo-Opuscar library: NO image model, skip storyboard/characters.txt and Moda. "
@@ -1152,9 +1176,9 @@ class Handler(BaseHTTPRequestHandler):
     def error_json(self, code, msg):
         self.send_json({"error": msg}, code)
 
-    def read_body(self):
+    def read_body(self, limit=2_000_000):
         n = int(self.headers.get("Content-Length") or 0)
-        if n > 2_000_000:
+        if n > limit:
             raise ApiError(413, "body too large")
         raw = self.rfile.read(n) if n else b""
         if not raw:
@@ -1199,7 +1223,8 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and path.startswith("/static/"):
                 return self.serve_file(path[len("/static/"):], STATIC)
             if path.startswith("/api/"):
-                body = self.read_body() if method == "POST" else None
+                big = path == "/api/faces/upload"          # a face sheet image comes as base64 in the JSON body
+                body = self.read_body(15_000_000 if big else 2_000_000) if method == "POST" else None
                 result = self.api(method, unquote(path[len("/api/"):]).strip("/").split("/"), body)
                 code = 200
                 if isinstance(result, tuple):
@@ -1223,6 +1248,8 @@ class Handler(BaseHTTPRequestHandler):
         n = len(parts)
         if G and parts == ["episodes"]:
             return [episode_summary(e) for e in list_episode_ids()]
+        if parts[0] == "faces":
+            return self.faces_api(G, parts[1:], body)
         if parts[0] == "episode" and n >= 2:
             ep = parts[1]
             ep_dir(ep)
@@ -1367,6 +1394,52 @@ class Handler(BaseHTTPRequestHandler):
                         raise ApiError(409, "chat is running; wait for it to finish")
                     return {"ok": True}
         raise ApiError(404 if G or P else 405, f"no route: {method} /api/{'/'.join(parts)}")
+
+    # ---- face sets for the facecut style (tools/faces.py): the channel's, plus an episode's own
+    def faces_api(self, G, rest, body):
+        import faces
+        def view(ep=None):
+            out = []
+            for name, info in faces.sets(ep).items():
+                d = info["dir"]
+                sheet = next((f for f in os.listdir(d) if f.startswith("sheet.")), None)
+                out.append({"name": name, "scope": info["scope"], "added": info.get("added"),
+                            "sheet": media_url(os.path.join(d, sheet)) if sheet else None,
+                            "faces": [{"id": e, "url": media_url(os.path.join(d, e + ".png")), "off": e in info.get("off", [])}
+                                      for e in info.get("expressions", [])]})
+            return {"sets": out, "expressions": faces.STANDARD}
+        def ep_arg(v):
+            if not v:
+                return None
+            ep_dir(v)
+            return v
+        try:
+            if G and len(rest) <= 1:
+                return view(ep_arg(rest[0]) if rest else None)
+            if G:
+                raise ApiError(404, "not found")
+            ep = ep_arg(body.get("ep") if body.get("scope", "episode" if body.get("ep") else "channel") == "episode" else None)
+            if rest == ["upload"]:
+                m = re.match(r"^data:image/(png|jpe?g|webp);base64,(.+)$", str(body.get("data") or ""), re.S)
+                if not m:
+                    raise ApiError(400, "send the sheet as a PNG, JPG or WebP image")
+                raw = base64.b64decode(m.group(2))
+                with tempfile.TemporaryDirectory() as td:
+                    src = os.path.join(td, "sheet." + m.group(1).replace("jpeg", "jpg"))
+                    with open(src, "wb") as f:
+                        f.write(raw)
+                    info = faces.add(src, str(body.get("name") or ""), ep)
+                return {**view(ep), "added": info["name"], "count": len(info["expressions"])}
+            name = str(body.get("name") or "").upper()
+            if rest == ["toggle"]:
+                faces.toggle(name, str(body.get("expr") or "").lower(), bool(body.get("on")), ep)
+                return view(ep)
+            if rest == ["remove"]:
+                faces.remove(name, ep)
+                return view(ep)
+        except SystemExit as e:                      # faces.py reports a bad sheet or name this way
+            raise ApiError(400, str(e))
+        raise ApiError(404, "not found")
 
     def episode_post(self, ep, what, body):
         if what == "style":
@@ -2273,6 +2346,13 @@ def style_usable(sid):
     m = STYLE_MODES.get(sid)
     if not m:
         return False
+    if m.get("kit") == "facecut":               # needs the film library and the channel's own face set
+        try:
+            import faces
+            import lemo
+            return lemo.ready() and bool(faces.sets())
+        except (SystemExit, ImportError):
+            return False
     return not (m["frames"] == "moda" or m["clips"] == "ai") or moda_ready(wait=True)
 
 

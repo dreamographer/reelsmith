@@ -349,7 +349,7 @@
       const tab = TABS.concat(PURANA_TABS).some((t) => t[0] === parts[2]) ? parts[2] : "review";
       return { view: "episode", id: parts[1], tab };
     }
-    if (["board", "topics", "tracking", "jobs", "setup"].includes(parts[0])) return { view: parts[0] };
+    if (["board", "topics", "tracking", "jobs", "setup", "faces"].includes(parts[0])) return { view: parts[0] };
     return { view: "board" };
   }
 
@@ -402,6 +402,7 @@
         case "topics": await renderTopics(); break;
         case "tracking": await renderTracking(); break;
         case "jobs": await renderJobs(); break;
+        case "faces": await renderFacesPage(); break;
         case "episode": await renderEpisode(!sameEp); break;
       }
     } catch (e) {
@@ -1006,12 +1007,13 @@
           (it.sample_video ? "<video muted loop playsinline preload=\"none\" poster=\"" + esc(it.sample || "") + "\" src=\"" + esc(it.sample_video) + "\" data-style-video></video>"
             : it.sample ? "<img loading=\"lazy\" alt=\"\" src=\"" + esc(it.sample) + "\">" : "<div class=\"style-noimg\"></div>") +
           "<h3>" + esc(it.label) + "</h3><p class=\"small\">" + esc(it.about) + "</p>" +
+          (it.kit === "facecut" ? "<p class=\"small\"><a href=\"#/faces\">Characters: upload or check face sheets</a></p>" : "") +
           "<p class=\"small muted\">" + esc(it.cost) + " per episode</p>" +
           "<button class=\"btn btn-small" + (cur === it.id && !waiting && !(restyling && rejected) ? "" : " btn-gold") + "\" type=\"button\" data-style-pick=\"" + esc(it.id) + "\"" + (cur === it.id && !waiting && !(restyling && rejected) ? " disabled" : "") + ">" +
             (cur === it.id && !waiting && !(restyling && rejected) ? (restyling ? "Current" : "Chosen") : restyling && hasFrames ? "Redraw in this style" : waiting ? "Use and start" : "Use this style") + "</button></div>";
     // The film library has ~100 styles (owner, 8 Dec 2026): the featured ones sit with the house styles, the rest fold
     // into "More film styles" with a category filter, open when the chosen style is one of them.
-    const isMore = (x) => x.frames === "film" && !x.featured;
+    const isMore = (x) => x.frames === "film" && x.poster && !x.featured;   // library film styles only; house film-route styles (facecut) stay up top
     const main = list.filter((x) => !isMore(x)), more = list.filter(isMore);
     const cats = [];
     more.forEach((x) => { if (x.category && !cats.includes(x.category)) cats.push(x.category); });
@@ -1077,6 +1079,70 @@
       };
     });
   }
+  // ---------- characters for the facecut style: face sheets cut into paper heads (tools/faces.py) ----------
+  const FACE_PROMPT = "A character expression sheet of ONE person: 12 head-and-shoulders portraits in a grid of 6 columns and 2 rows, " +
+    "front view, same lighting and clothes in every portrait, a plain light grey studio background inside each portrait, a thin gap of " +
+    "plain off-white page between portraits, a label under each: NEUTRAL, HAPPY, LAUGHING, SAD, ANGRY, SURPRISED, CONFUSED, EXCITED, " +
+    "FEARFUL, DISGUSTED, TIRED, WINK. Photorealistic, sharp, the whole head and neck inside each portrait, no watermark, no logo.";
+  async function facesPanel(box, epId) {
+    let data;
+    try { data = await GET("/api/faces" + (epId ? "/" + encodeURIComponent(epId) : "")); }
+    catch (e) { box.innerHTML = "<div class=\"panel small\">Couldn't load the characters: " + esc(e.message) + "</div>"; return; }
+    const sets = data.sets || [];
+    const setHtml = (st) => "<div class=\"face-set\"><div class=\"box-head\"><h3>" + esc(st.name) +
+        " <span class=\"pill " + (st.scope === "channel" ? "posted" : "making") + "\">" + (st.scope === "channel" ? "this channel" : "this episode only") + "</span></h3>" +
+        "<button class=\"btn btn-small btn-ghost\" type=\"button\" data-face-rm=\"" + esc(st.name) + "\" data-scope=\"" + esc(st.scope) + "\">Remove</button></div>" +
+        "<div class=\"face-grid\">" + st.faces.map((f) => "<figure class=\"face" + (f.off ? " off" : "") + "\"><img src=\"" + esc(f.url) + "\" alt=\"" + esc(st.name + " " + f.id) + "\" loading=\"lazy\">" +
+          "<figcaption>" + esc(f.id) + "</figcaption><button class=\"btn btn-small" + (f.off ? " btn-gold" : " btn-ghost") + "\" type=\"button\" data-face-tg=\"" + esc(st.name) + "|" + esc(f.id) + "|" + (f.off ? 1 : 0) + "\" data-scope=\"" + esc(st.scope) + "\">" +
+          (f.off ? "Use" : "Don't use") + "</button></figure>").join("") + "</div></div>";
+    box.innerHTML = "<section class=\"panel" + (sets.length ? "" : " gate") + "\"><h2>Characters</h2>" +
+      "<p class=\"small\">The face-cut collage style shows your own character: a stick figure with a real face that changes expression with the story. " +
+      "Upload a face sheet: a grid of portraits of one person, one expression each, on a plain light background. Each face is cut out with its neck and a paper edge. " +
+      "Check them below and switch off any face with a watermark or a bad cut.</p>" +
+      (sets.length ? sets.map(setHtml).join("") : "<p class=\"small\"><b>No characters yet.</b> Videos in this style need at least one face sheet.</p>") +
+      "<div class=\"face-up\"><h3>Add a face sheet</h3>" +
+      "<label>Character name <input id=\"face-name\" type=\"text\" maxlength=\"24\" placeholder=\"HOST\" value=\"" + (sets.length ? "" : "HOST") + "\"></label>" +
+      "<label>Image (PNG, JPG or WebP) <input id=\"face-file\" type=\"file\" accept=\"image/png,image/jpeg,image/webp\"></label>" +
+      (epId ? "<div class=\"face-scope\"><label><input type=\"radio\" name=\"face-scope\" value=\"channel\" checked> For this channel (every episode can use it)</label>" +
+        "<label><input type=\"radio\" name=\"face-scope\" value=\"episode\"> Only this episode</label></div>" : "") +
+      "<div class=\"btn-row\"><button class=\"btn btn-gold\" type=\"button\" id=\"face-go\">Upload and cut</button></div>" +
+      "<details class=\"small\"><summary>How to make a face sheet</summary><p>Use any image tool you like with this prompt, describing your character at the start. " +
+        "Use the same layout and labels so the faces are named right.</p><pre class=\"pre-wrap face-prompt\">" + esc(FACE_PROMPT) + "</pre>" +
+        "<button class=\"btn btn-small btn-ghost\" type=\"button\" id=\"face-copy\">Copy the prompt</button></details></div></section>";
+    const reload = () => facesPanel(box, epId);
+    const scopeOf = (b) => ({ scope: b.dataset.scope, ep: b.dataset.scope === "episode" ? epId : null });
+    $$("[data-face-tg]", box).forEach((b) => { b.onclick = async () => {
+      const [name, expr, off] = b.dataset.faceTg.split("|");
+      b.disabled = true;
+      try { await POST("/api/faces/toggle", { name, expr, on: off === "1", ...scopeOf(b) }); reload(); } catch (e) { toast(e.message); b.disabled = false; }
+    }; });
+    $$("[data-face-rm]", box).forEach((b) => { b.onclick = async () => {
+      if (!confirm("Remove " + b.dataset.faceRm + "? It moves to the channel's trash folder; episodes already drawn keep their copy.")) return;
+      try { await POST("/api/faces/remove", { name: b.dataset.faceRm, ...scopeOf(b) }); toast("Removed " + b.dataset.faceRm + ".", "ok"); reload(); } catch (e) { toast(e.message); }
+    }; });
+    const cp = $("#face-copy", box);
+    if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(FACE_PROMPT); toast("Prompt copied.", "ok"); } catch (e) { toast("Select the text and copy it."); } };
+    $("#face-go", box).onclick = async () => {
+      const f = $("#face-file", box).files[0], name = ($("#face-name", box).value || "").trim().toUpperCase();
+      if (!f) return toast("Choose the face sheet image first.");
+      if (!/^[A-Z][A-Z0-9_]{0,23}$/.test(name)) return toast("Name: capital letters, digits and _ only, starting with a letter (HOST, AMMA).");
+      if (f.size > 11 * 1024 * 1024) return toast("That image is over 11 MB: save it smaller (a 2000 px wide JPG or WebP is plenty).");
+      const sc = $("input[name=face-scope]:checked", box);
+      const scope = sc ? sc.value : "channel";
+      const btn = $("#face-go", box); btn.disabled = true; btn.textContent = "Cutting the faces…";
+      const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error("couldn't read the file")); r.readAsDataURL(f); });
+      try {
+        const r = await POST("/api/faces/upload", { name, scope, ep: scope === "episode" ? epId : null, data });
+        toast(r.added + ": " + r.count + " faces cut. Check them and switch off any bad one.", "ok");
+        reload();
+      } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Upload and cut"; }
+    };
+  }
+  async function renderFacesPage() {
+    setMain("<div class=\"page-head\"><div><h1>Characters</h1><p class=\"muted\">Face sheets for the face-cut collage style. A sheet added here works in every episode of this channel; " +
+      "a sheet just for one episode is added on that episode's Storyboard tab.</p></div></div><div id=\"faces-box\"></div>");
+    await facesPanel($("#faces-box"), null);
+  }
   function tabStory(el, d) {
     const sb = d.storyboard || { scenes: [] };
     const st = d.status || {};
@@ -1084,6 +1150,7 @@
     const missing = sb.scenes.filter((s) => !s.image).length;
     let html = runningBanner();
     html += stylePanelHtml(d, sb);
+    if (d.style === "facecut") html += "<div id=\"faces-box\"></div>";
     html += gateHtml("script", "Storyboard", st.script_review,
       "Read the frames and the narration below. Approving makes the video. Redo any frame first if it is wrong.", !approved && d.frames_done);
     if (d.needs_what === "approve_storyboard") html += "<div class=\"btn-row\" style=\"margin:-6px 0 14px\"><button class=\"btn btn-small\" type=\"button\" data-tg-send>📲 Send to Telegram</button></div>";
@@ -1108,6 +1175,8 @@
     bindRedo(el, d);
     bindLogs(el);
     bindStyle(el, d);
+    const fb = $("#faces-box", el);
+    if (fb) facesPanel(fb, d.id);
     const mf = $("#make-frames", el);
     if (mf) mf.onclick = () => startJob("storyboard", d.id, null, mf);
   }

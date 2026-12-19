@@ -139,9 +139,9 @@ if fx:
                   f"volume={g:.2f},adelay={int(t0 * 1000)}:all=1,aformat=sample_rates=44100:channel_layouts=stereo[f{j}]")
     fc.append("".join(f"[f{j}]" for j in range(len(fx))) + f"amix=inputs={len(fx)}:normalize=0:duration=longest,apad=whole_dur={END},atrim=0:{END}[fxall]")
     fc.append("[fxall][k2]sidechaincompress=threshold=0.03:ratio=2.5:attack=40:release=600[fxd]")
-    fc.append("[md][fxd]amix=inputs=2:normalize=0:duration=first[out]")
+    fc.append(f"[md][fxd]amix=inputs=2:normalize=0:duration=first,apad=whole_dur={END}[out]")
 else:
-    fc.append("[k2]anullsink;[md]anull[out]")
+    fc.append(f"[k2]anullsink;[md]apad=whole_dur={END}[out]")
 subprocess.run(cmd + ["-filter_complex", ";".join(fc), "-map", "[out]", "-ar", "44100", "-ac", "2", str(ROOT / "assets/audio/mix.wav")], check=True)
 print(f"mix: music + {len(fx)} scene sound effects")
 

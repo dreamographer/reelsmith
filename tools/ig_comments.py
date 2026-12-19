@@ -101,7 +101,9 @@ def keyword_hit(text, keyword):
 
 def media_id(ep, st):
     """The reel's id: saved at posting, else found by the metrics sync, else matched by its link."""
-    mid = st.get("ig_media_id") or ((st.get("metrics") or {}).get("latest") or {}).get("media_id")
+    _m = st.get("metrics")
+    _mid_from_metrics = next((m.get("media_id") for m in (_m if isinstance(_m, list) else []) if m.get("media_id")), None)
+    mid = st.get("ig_media_id") or _mid_from_metrics
     if mid:
         return mid
     code = (st.get("ig_url") or "").rstrip("/").split("/")[-1]

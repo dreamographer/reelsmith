@@ -6,7 +6,8 @@ What the owner asked for:
   each in a style drawn at random from the channel's automation style pool. No storyboard or video approval.
 - One post a day at a random time between 09:00 and 21:00. Five hours before it, the next ready video goes to
   Telegram: approve (posts now, normal or trial), ask for changes, or decline. With no answer it posts as a normal reel
-  at the planned time. After a decline or a change request the next ready video gets its own 5-hour window, if that
+  at the planned time. Videos the owner already approved go first, oldest approval first (owner, 18 Dec 2026):
+  they get no question, only a note, and post at the planned time. After a decline or a change request the next ready video gets its own 5-hour window, if that
   still posts by 21:00; otherwise the day has no post.
 - Backlog limit (owner, 8 Dec 2026): at most max_waiting (7) automated videos waiting to post, counting the ones
   still being made. When it is full, makes pause; when a post frees a place, the next make runs at once (one per
@@ -95,6 +96,15 @@ def window_from(now, cfg, post_to):
 
 def post_deadline(day, cfg, tz):
     return at(day, cfg["post_to"], tz)
+
+
+def posting_order(items):
+    """Which ready video posts next (owner, 18 Dec 2026): the approved pool first, as a queue (oldest approval first),
+    then the videos nobody has reviewed yet, oldest render first. items: dicts with id, approved_at (epoch seconds, or
+    None when not approved) and rendered_at (epoch seconds)."""
+    approved = sorted((x for x in items if x.get("approved_at") is not None), key=lambda x: (x["approved_at"], x["rendered_at"]))
+    rest = sorted((x for x in items if x.get("approved_at") is None), key=lambda x: x["rendered_at"])
+    return [x["id"] for x in approved + rest]
 
 
 def choose_style(pool, usable, rng=random):

@@ -118,7 +118,8 @@ when full, makes pause; when a post frees a place, the next make runs at once. T
 taking the top queued topic in a random style from the channel's `styles` pool; Claude writes and draws the storyboard
 with no gate (the runner message says FULL AUTOMATION: check your own work, then finish), the dashboard approves it,
 produces, and puts the video in the posting queue. One post a day at a random time between `post_from` and
-`post_to`: 5 h before it the video goes to Telegram (post now / trial / changes / don't post); with no answer it posts
+`post_to`, taken from the approved pool first (oldest approval first, posted with no question; owner, 18 Dec 2026),
+then the oldest unreviewed video: 5 h before it that video goes to Telegram (post now / trial / changes / don't post); with no answer it posts
 as a normal reel. A declined video, or one sent back for changes, hands the day to the next ready video with a fresh
 5 h window if that still posts by `post_to`. Each step gets two tries; a step that fails twice stops that episode and
 says so on Telegram. While it is on, that channel's daily runner and daily posting job stay idle. Switching it on is

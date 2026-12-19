@@ -1,7 +1,7 @@
 {
   "voice": {},
   "publish": {"enabled": false, "time": "20:30", "per_day": 1, "queue": []},
-  "metrics": {"enabled": false, "every_hours": 6},
+  "metrics": {"enabled": true, "every_hours": 6},
   "runner": {"enabled": false, "time": "07:00", "max_open": 2, "style": "ask", "auto_produce": true, "auto_publish": false},
   "captions": {"font": "Montserrat.ttf", "weight": 600, "size": 42, "highlight": true}
 }

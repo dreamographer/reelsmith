@@ -754,7 +754,7 @@
         "<div><h3>Being made <span class=\"muted\">" + au.making.length + "</span></h3>" + list(au.making, (x) => "<li><a href=\"" + epLink(x.id) + "\">" + esc(x.title) + "</a> <span class=\"muted\">" + esc(lab(x.style)) + " · " + esc(x.stage) + "</span></li>") + "</div>" +
         "<div><h3>Ready to post <span class=\"muted\">" + au.ready.length + "</span></h3>" +
           "<p class=\"small " + (au.backlog_full ? "" : "muted") + "\" style=\"margin:0 0 4px\">Backlog " + au.waiting + " / " + esc(c.max_waiting) +
-          (au.backlog_full ? ": full, making is paused until a post frees a place." : " (made and being made).") + "</p>" + list(au.ready, (x, i) => "<li><a href=\"" + epLink(x.id) + "\">" + esc(x.title) + "</a> <span class=\"muted\">" + esc(lab(x.style)) + "</span></li>") + "</div>" +
+          (au.backlog_full ? ": full, making is paused until a post frees a place." : " (made and being made).") + "</p>" + list(au.ready, (x, i) => "<li><a href=\"" + epLink(x.id) + "\">" + esc(x.title) + "</a> <span class=\"muted\">" + esc(lab(x.style)) + (x.approved ? " · approved" : "") + "</span></li>") + "</div>" +
         (au.failed.length ? "<div><h3>Stopped <span class=\"muted\">" + au.failed.length + "</span></h3>" + list(au.failed, (x) => "<li><a href=\"" + epLink(x.id) + "\">" + esc(x.title) + "</a> <span class=\"muted\">" + esc(x.why || "") + "</span> <button class=\"btn btn-small btn-ghost\" type=\"button\" data-auto-resume=\"" + esc(x.id) + "\">Resume</button></li>") + "</div>" : "") +
       "</div>" +
       (!au.telegram ? "<p class=\"small\">⚠️ Telegram is not linked, so videos post at their time without a reminder. Link it on the Setup page.</p>" : "") +
@@ -765,7 +765,8 @@
       "<p class=\"small\">" + (on ? "" : "When on, your only job is the topic queue. ") +
         "Every day " + esc(c.makes_per_day) + " videos are made, " + esc(c.every_hours) + " hours apart, each in a random style from the pool below, with no storyboard or video approval. " +
         "Making pauses while " + esc(c.max_waiting) + " videos are waiting to post, and starts again as soon as a post frees a place. " +
-        "One is posted a day at a random time between " + esc(c.post_from) + " and " + esc(c.post_to) + ": " + esc(c.window_hours) + " hours before, Telegram sends it to you to post now, change or drop; " +
+        "One is posted a day at a random time between " + esc(c.post_from) + " and " + esc(c.post_to) + ". Videos you already approved go first, oldest approval first, with no question. " +
+        "Otherwise, " + esc(c.window_hours) + " hours before, Telegram sends the oldest unreviewed video to you to post now, change or drop; " +
         "with no answer it posts as a normal reel. The daily runner and the daily posting job stay off while this is on. " +
         "<b>It spends credits on every video it makes</b> (voice always; images and clips in the Moda styles: see each style's cost).</p>" +
       status +

@@ -2491,22 +2491,39 @@ def auto_waiting():
 
 
 def auto_queue():
-    """Automated episodes whose video is ready and waiting for its post day, oldest render first."""
-    out = []
+    """The posting pool, in the order the automation posts it (owner, 18 Dec 2026): every video that is approved but not
+    posted (made by the automation or not), oldest approval first; then the automation's unreviewed videos, oldest render
+    first. While the automation is on the daily posting job is idle, so an approved video waits here, not there.
+    Scheduled videos (schedule_loop posts them), rejected ones, ones sent back for changes and ones still being worked
+    on are left out."""
+    items = []
     for e in list_episode_ids():
         st = load_status(e)
         a = st.get("auto")
-        if not a or a.get("failed") or st.get("posted_at") or st.get("rejected") or st.get("archived"):
+        if (a or {}).get("failed") or st.get("posted_at") or st.get("rejected") or st.get("archived"):
+            continue
+        if (st.get("publish") or {}).get("scheduled_at"):
             continue
         fv = st.get("final_video")
         if not fv or not os.path.isfile(os.path.join(ROOT, e, fv)):
             continue
-        if (st.get("video_review") or {}).get("state") not in (None, "", "pending"):
+        rv = st.get("video_review") or {}
+        rendered = os.path.getmtime(os.path.join(ROOT, e, fv))
+        if rv.get("state") == "approved":
+            at = parse_iso(rv.get("at") or "")
+            approved_at = at.timestamp() if at else rendered
+        elif a and rv.get("state") in (None, "", "pending"):
+            approved_at = None
+        else:
             continue
         if CHAT.is_running(e) or job_running(e):
             continue
-        out.append((os.path.getmtime(os.path.join(ROOT, e, fv)), e))
-    return [e for _, e in sorted(out)]
+        items.append({"id": e, "approved_at": approved_at, "rendered_at": rendered})
+    return automation.posting_order(items)
+
+
+def is_approved(ep):
+    return (load_status(ep).get("video_review") or {}).get("state") == "approved"
 
 
 def auto_remind(ep, post_at):
@@ -2532,6 +2549,13 @@ def auto_publish_now(ep, why):
     update_status(ep, f, event="video_review:approved", note=why)
     JOBS.start({"action": "publish", "episode": ep, "confirm": True, "trial": "off"})
     auto_log(f"{ep}: posting as a normal reel ({why})")
+
+
+def auto_publish_approved(ep):
+    """Post a video the owner approved earlier, as the reel type they chose (ig_publish.trial_mode: the episode's
+    publish.trial, else the channel's)."""
+    JOBS.start({"action": "publish", "episode": ep, "confirm": True})
+    auto_log(f"{ep}: posting your approved video (next in the approved queue)")
 
 
 def auto_post_tick(s, cfg, t):
@@ -2567,10 +2591,21 @@ def auto_post_tick(s, cfg, t):
                 return
             p.update(post_at=w["post_at"].isoformat(timespec="seconds"), remind_at=w["remind_at"].isoformat(timespec="seconds"))
         ep = q[0]
-        p.update(ep=ep, reminded_at=now_iso())
+        pre = is_approved(ep)
+        p.update(ep=ep, reminded_at=now_iso(), approved_before=pre)
         auto_save(s)
-        update_status(ep, lambda st: st["auto"].__setitem__("post_at", p["post_at"]), event="automation:reminder", note=p["post_at"])
-        auto_remind(ep, parse_iso(p["post_at"]))
+
+        def mark(st):
+            if st.get("auto"):
+                st["auto"]["post_at"] = p["post_at"]
+        update_status(ep, mark, event="automation:reminder", note=p["post_at"])
+        if pre:                                  # already approved: no question, only a note
+            when = parse_iso(p["post_at"]).strftime("%H:%M")
+            auto_log(f"{ep}: next in your approved queue, posts at {when}")
+            tg_send(f"📅 Today's post: “{episode_title(ep)}” (you approved it) goes out at {when}. "
+                    "To hold it, change it on the Publish tab before then.")
+        else:
+            auto_remind(ep, parse_iso(p["post_at"]))
         return
     ep = p["ep"]
     st = load_status(ep)
@@ -2579,14 +2614,25 @@ def auto_post_tick(s, cfg, t):
         p.update(outcome="posted", posted_at=st["posted_at"])
         auto_save(s)
         return
-    if rv == "approved":                         # approved (by you, or at the deadline): the publish job is running
-        if job_running(ep):
+    if rv == "approved":
+        if job_running(ep):                      # "Post now" from the reminder, or our own publish: let it finish
+            p["pub_seen"] = True
+            auto_save(s)
             return
-        p["pub_wait"] = p.get("pub_wait") or now_iso()
-        if t - parse_iso(p["pub_wait"]) > timedelta(minutes=3):
-            p.update(outcome="failed", why="posting failed (see the Jobs page)")
-            tg_send(f"⚠️ Posting “{episode_title(ep)}” failed. See the Jobs page in the dashboard.")
-        auto_save(s)
+        if p.get("pub_started") or p.get("pub_seen"):  # a publish ran and the video is still not posted
+            p["pub_wait"] = p.get("pub_wait") or now_iso()
+            if t - parse_iso(p["pub_wait"]) > timedelta(minutes=3):
+                p.update(outcome="failed", why="posting failed (see the Jobs page)")
+                tg_send(f"⚠️ Posting “{episode_title(ep)}” failed. See the Jobs page in the dashboard.")
+            auto_save(s)
+            return
+        if t >= parse_iso(p["post_at"]):         # approved earlier (or "Approve only" on the reminder): post on time
+            p["pub_started"] = now_iso()
+            try:
+                auto_publish_approved(ep)
+            except ApiError as e:
+                p.update(outcome="failed", why=str(e))
+            auto_save(s)
         return
     if st.get("rejected") or rv == "changes":   # declined, or changes asked: the next ready video gets its own window
         p["tried"].append(ep)
@@ -2598,6 +2644,7 @@ def auto_post_tick(s, cfg, t):
         auto_save(s)
         return
     if t >= parse_iso(p["post_at"]):
+        p["pub_started"] = now_iso()
         try:
             auto_publish_now(ep, f"automation: no answer within {cfg['window_hours']:g} h")
         except ApiError as e:
@@ -2664,7 +2711,8 @@ def automation_status():
             failed.append({"id": e, "title": episode_title(e, st), "why": a["failed"].get("why")})
         elif not st.get("final_video"):
             making.append({"id": e, "title": episode_title(e, st), "style": a.get("style"), "stage": derive(e)["stage"]})
-    queue = [{"id": e, "title": episode_title(e), "style": (load_status(e).get("auto") or {}).get("style")} for e in auto_queue()]
+    queue = [{"id": e, "title": episode_title(e), "style": (load_status(e).get("auto") or {}).get("style"),
+              "approved": is_approved(e)} for e in auto_queue()]
     log = (read_text(os.path.join(DATA, "runner.log")) or "").splitlines()
     post = s.get("post") if (s.get("post") or {}).get("date") == t.date().isoformat() else None
     return {"config": cfg, "makes": makes, "post": post, "making": making, "ready": queue, "failed": failed,

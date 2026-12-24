@@ -102,6 +102,13 @@ python reel.py check_sync <ep>       # must say PASS: sound and picture line up 
 - After approval: `python reel.py make_post_kit <ep> <file>` writes `ready-to-post/<ep>/`. Publishing is the
   owner's button or the daily job, never yours.
 
+## An uploaded video (made outside Reelsmith)
+
+`status.json` has `upload`. Only its texts are made here. Read `upload/info.json`, look at every `upload/sheet-N.jpg`, read
+`upload/transcript.txt` if it is there (a machine wrote it), and the owner's notes in `topic.json` `why`. Then write the title
+and hook in `topic.json`, `caption.txt`, `first-comment.txt` and, when the channel uses comment replies, `auto-reply.json`.
+Say only what the video or the notes show. If it is not clear what the video is about, ask; do not guess.
+
 ## Changing something later
 
 | Asked for | Do |

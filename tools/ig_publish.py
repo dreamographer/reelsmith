@@ -312,24 +312,38 @@ class TempLink:
         _sh.rmtree(self.dir, ignore_errors=True)
 
 
+def video_kbps(src):
+    """9 Mbps, or less for a long video so that the file stays under Instagram's 300 MB (uploaded videos can be minutes long)."""
+    r = subprocess.run([exe("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(src)],
+                       capture_output=True, text=True)
+    try:
+        return max(1000, min(9000, int(270 * 8000 / float(r.stdout.strip()) - 192)))
+    except (ValueError, ZeroDivisionError):
+        return 9000
+
+
 def publish(ep):
     st = load(ep)
     src = ROOT / ep / st["final_video"]
     # Instagram-compliant copy (error 2207077 = Meta fetched the file but rejected its encoding): H.264 High, closed
     # GOP every 2 s, constant 30 fps, ~9 Mbps, yuv420p, AAC 48 kHz stereo, moov at the start, no edit lists.
     video = ROOT / "dashboard-data" / f"ig-upload-{ep}.mp4"
+    rate = video_kbps(src)
     log(f"{ep}: preparing the Instagram copy")
     subprocess.run([exe("ffmpeg"), "-y", "-loglevel", "error", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0",
                     "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p",
                     "-r", "30", "-fps_mode", "cfr", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0", "-flags", "+cgop",
-                    "-b:v", "9M", "-maxrate", "10M", "-bufsize", "18M",
+                    "-b:v", f"{rate}k", "-maxrate", f"{rate * 10 // 9}k", "-bufsize", f"{rate * 2}k",
                     "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
                     "-movflags", "+faststart", "-use_editlist", "0", str(video)], check=True)
     caption = (ROOT / ep / "caption.txt").read_text().strip()
     comment_f = ROOT / ep / "first-comment.txt"
     comment = comment_f.read_text().strip() if comment_f.exists() else ""
     topic = json.loads((ROOT / ep / "topic.json").read_text()) if (ROOT / ep / "topic.json").exists() else {}
-    ai = topic.get("format") == "purana" or (ROOT / ep / "storyboard").is_dir()
+    if st.get("upload"):                          # made outside Reelsmith: the owner says whether it is AI-made
+        ai = bool(st["upload"].get("ai_made"))
+    else:
+        ai = topic.get("format") == "purana" or (ROOT / ep / "storyboard").is_dir()
     log(f"{ep}: opening a temporary link for Instagram ({video.stat().st_size / 1e6:.1f} MB)")
     link = TempLink(video)
     log(f"{ep}: link ready ({link.via})")

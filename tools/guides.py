@@ -94,7 +94,7 @@ GUIDES = {
         "steps": [
             "Open [elevenlabs.io](https://elevenlabs.io) and sign in or make an account.",
             "Click your name at the bottom left, then **API keys** (it can also be under **Developers**).",
-            "Click **Create key**. Give it any name, for example `reelsmith`. Leave the permissions open, or allow at least Text to Speech and Voices.",
+            "Click **Create key**. Give it any name, for example `reelsmith`. Leave the permissions open, or allow at least Text to Speech, Speech to Text (reads what is said in a video you upload) and Voices.",
             "Copy the key now. It is shown only once and starts with `sk_`.",
             "Paste it in the box below and press **Save**, then **Test**.",
         ],

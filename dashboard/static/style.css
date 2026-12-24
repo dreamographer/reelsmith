@@ -748,3 +748,8 @@ ol.steps li { margin: 6px 0; }
 .face-scope { display: grid; gap: 6px; }
 .face-scope label { display: flex; gap: 8px; align-items: center; }
 .face-prompt { background: var(--panel-2); padding: 10px 12px; border-radius: var(--r-sm); font-size: .8rem; }
+
+/* ---------- upload a video made outside Reelsmith ---------- */
+.upload-form { max-width: 760px; }
+.upload-form progress { width: 100%; height: 8px; margin-top: 14px; accent-color: var(--accent); }
+.upload-form [hidden] { display: none; }

@@ -110,6 +110,17 @@ side. Claude still never changes `style.txt` itself.
 Stop at each gate and say what is waiting. If the owner asks for changes, make them, say what changed, and stop at
 the same gate again.
 
+### Videos made outside Reelsmith (owner, 24 Dec 2026)
+
+Board or Topics → **Upload a video**. The file becomes an episode with `status.json` → `upload` and skips steps 1 to 4:
+the job `import` (`tools/video_import.py`) makes a playable copy, frame sheets and, when the owner ticked it (that tick is
+their yes to the ElevenLabs credits), a transcript, all in `<episode>/upload/`. Claude then writes only the texts: title and
+hook in `topic.json`, `caption.txt`, `first-comment.txt`, `auto-reply.json` when the channel uses it. The owner edits and
+approves them on the Review tab. After approval it is an episode like any other: post now, schedule, daily job, the
+automation's approved queue, comment replies, stats, cleanup. It is never posted without an approval, also under full
+automation. Never make a storyboard, voice or render for it, and never change its video. The AI label follows the owner's
+"AI-made" tick (`upload.ai_made`).
+
 ### Full automation (per channel, owner, 8 Dec 2026)
 
 `settings.json` → `automation` (`enabled`, `start`, `post_from`, `post_to`, `styles`), switched on in Topics → Full

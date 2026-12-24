@@ -16,17 +16,21 @@
     confirm_voice: "Confirm the voice",
     publish: "Publish",
     review_video: "Review the video",
+    upload_texts: "Add the caption",
+    upload_failed: "Upload needs a look",
     metrics_24h: "Add 24-hour numbers",
     metrics_72h: "Add 72-hour numbers",
     metrics_7d: "Add 7-day numbers",
   };
   const NEEDS_TAB = {
-    choose_style: "story", approve_script: "review", review_video: "review", approve_storyboard: "story", make_clips: "clips", confirm_voice: "build", publish: "post",
+    choose_style: "story", approve_script: "review", review_video: "review", upload_texts: "review", upload_failed: "review", approve_storyboard: "story", make_clips: "clips", confirm_voice: "build", publish: "post",
     metrics_24h: "tracking", metrics_72h: "tracking", metrics_7d: "tracking",
   };
   const PURANA_TABS = [
     ["story", "Storyboard"], ["clips", "Clips"], ["review", "Review"], ["build", "Voice & build"], ["post", "Publish"], ["tracking", "Tracking"], ["script", "Script"], ["research", "Research"],
   ];
+  const UPLOAD_TABS = [["review", "Review"], ["post", "Publish"], ["tracking", "Tracking"]];   // a video made outside Reelsmith
+  const UPLOAD_STAGES = ["video", "review", "ready", "posted"];
   const TABS = [
     ["review", "Review"], ["script", "Script"], ["research", "Research"],
     ["post", "Post"], ["tracking", "Tracking"], ["build", "Build"],
@@ -37,6 +41,7 @@
     render: "Render video", postkit: "Make post kit", cleanup: "Clean up",
     storyboard: "Make storyboard frames", frame_redo: "Redo frame", clips: "Make motion clips", clip_redo: "Redo clip",
     voice: "Record voice", publish: "Publish to Instagram", metrics: "Pull Instagram stats",
+    import: "Prepare the uploaded video",
   };
   const METRIC_FIELDS = ["views", "reach", "likes", "comments", "shares", "saves", "follows"];
   const SCORE_LABEL = { story: "Story", lesser_known: "Lesser known", calendar: "Calendar", wow: "Wow", visual: "Visual", facts: "Facts", malayali: "Malayali", evergreen: "Evergreen", reach: "IG reach", hook: "Hook", fresh: "Fresh" };
@@ -349,7 +354,7 @@
       const tab = TABS.concat(PURANA_TABS).some((t) => t[0] === parts[2]) ? parts[2] : "review";
       return { view: "episode", id: parts[1], tab };
     }
-    if (["board", "topics", "tracking", "jobs", "setup", "faces"].includes(parts[0])) return { view: parts[0] };
+    if (["board", "topics", "tracking", "jobs", "setup", "faces", "upload"].includes(parts[0])) return { view: parts[0] };
     return { view: "board" };
   }
 
@@ -403,6 +408,7 @@
         case "tracking": await renderTracking(); break;
         case "jobs": await renderJobs(); break;
         case "faces": await renderFacesPage(); break;
+        case "upload": renderUploadPage(); break;
         case "episode": await renderEpisode(!sameEp); break;
       }
     } catch (e) {
@@ -430,7 +436,7 @@
   function userIsBusy() {
     const a = document.activeElement;
     if (a && $("#main").contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
-    if ($("#main .confirm-inline")) return true;
+    if ($("#main .confirm-inline") || unsavedTexts()) return true;
     if ($$("#main .note-box").some((b) => !b.hidden)) return true;
     const v = $("#main video");
     if (v && !v.paused) return true;
@@ -475,7 +481,7 @@
     return "<a class=\"ep-row\" href=\"" + epLink(e.id, e.needs_you ? NEEDS_TAB[e.needs_what] : "") + "\">" +
       "<span class=\"ep-cell ep-title\">" + thumb + "<span><b>" + esc(e.title) + "</b><small>" + esc(e.id.slice(0, 4)) + "</small></span></span>" +
       "<span class=\"ep-cell\"><span class=\"pill " + g + "\">" + esc(e.needs_you ? (NEEDS_LABEL[e.needs_what] || "Take a look") : (e.scheduled_at && !e.posted_at ? "🕒 " + fmtDate(e.scheduled_at) : (STAGE_LABEL[e.stage] || e.stage))) + "</span></span>" +
-      "<span class=\"ep-cell muted hide-s\">" + esc(e.style || "–") + "</span>" +
+      "<span class=\"ep-cell muted hide-s\">" + esc(e.uploaded ? "uploaded" : e.style || "–") + "</span>" +
       "<span class=\"ep-cell num hide-s\">" + (e.views != null ? num(e.views) : "–") + "</span>" +
       "<span class=\"ep-cell muted hide-s\">" + esc(ago(e.updated_at)) + "</span>" +
       "<span class=\"ep-cell ep-go\"><span class=\"round-btn\">" + ARROW + "</span></span></a>";
@@ -505,6 +511,7 @@
       "<span class=\"stat-num\">" + n + "</span><span class=\"stat-note\">" + note + "</span></a>";
     let html = "<div class=\"page-head\"><div><h1>" + esc(c.name || "Channel") + "</h1><p class=\"lede\">What is happening on this channel right now.</p></div><div class=\"btn-row\">" +
       "<span id=\"find-wrap\"><button class=\"btn\" id=\"find-topics\" type=\"button\">Find topics</button></span>" +
+      "<a class=\"btn\" href=\"#/upload\">Upload a video</a>" +
       "<a class=\"btn btn-gold\" href=\"#/topics\">New episode</a></div></div>" +
       "<div id=\"find-status\"></div><div id=\"tg-panel\"></div>";
     if (c.setup === "draft") html += "<section class=\"panel wait\" style=\"grid-template-columns:1fr auto\"><div><b>This channel is not set up yet.</b><div class=\"muted small\">Claude needs to know what the channel is for before it makes anything.</div></div><a class=\"btn btn-gold\" href=\"#/setup\">Continue the setup</a></section>";
@@ -632,7 +639,7 @@
       : ((b.scores || {}).total || 0) - ((a.scores || {}).total || 0));
 
     let html = "<div class=\"page-head\"><div><h1>Topics</h1><p class=\"lede\">Queue the stories you want made. The top of the queue is made next.</p></div>" +
-      "<div class=\"btn-row\"><span id=\"find-wrap\"><button class=\"btn btn-gold\" id=\"find-topics\" type=\"button\">Find topics</button></span></div></div>" +
+      "<div class=\"btn-row\"><a class=\"btn\" href=\"#/upload\">Upload a video</a><span id=\"find-wrap\"><button class=\"btn btn-gold\" id=\"find-topics\" type=\"button\">Find topics</button></span></div></div>" +
       "<div id=\"find-status\"></div>";
 
     // 1. Up next: the queue, with what the runner will do and when
@@ -916,7 +923,7 @@
       const jobs = await GET("/api/jobs");
       state.episodeJobs = (jobs || []).filter((j) => j.episode === id);
       state.episodeJobs.forEach((j) => { if (j.state === "running" && !state.jobPollers[j.job_id]) watchJob(j.job_id); });
-      if (state.route.view === "episode" && state.route.id === id && ["build", "post", "story", "clips"].includes(state.route.tab)) drawTab();
+      if (state.route.view === "episode" && state.route.id === id && !unsavedTexts() && (["build", "post", "story", "clips"].includes(state.route.tab) || (state.detail && state.detail.upload && runningJob()))) drawTab();
     } catch (e) { /* ignore */ }
   }
 
@@ -924,11 +931,13 @@
     const d = state.detail;
     if (!d) return;
     const si = d.stage_index != null ? d.stage_index : STAGES.indexOf(d.stage);
-    const steps = STAGES.map((s, k) => "<div class=\"step " + (k < si ? "done" : k === si ? "current" : "") + "\"><span class=\"dot\"></span><span class=\"lbl\">" + STAGE_LABEL[s] + "</span></div>").join("");
-    const tabs = (d.purana ? PURANA_TABS : TABS).map(([k, label]) => "<a href=\"" + epLink(d.id, k) + "\" class=\"" + (state.route.tab === k ? "active" : "") + "\">" + label + "</a>").join("");
+    const stages = d.upload ? UPLOAD_STAGES : STAGES;
+    const at = d.upload ? stages.indexOf(d.stage) : si;
+    const steps = stages.map((s, k) => "<div class=\"step " + (k < at ? "done" : k === at ? "current" : "") + "\"><span class=\"dot\"></span><span class=\"lbl\">" + STAGE_LABEL[s] + "</span></div>").join("");
+    const tabs = (d.upload ? UPLOAD_TABS : d.purana ? PURANA_TABS : TABS).map(([k, label]) => "<a href=\"" + epLink(d.id, k) + "\" class=\"" + (state.route.tab === k ? "active" : "") + "\">" + label + "</a>").join("");
     setMain("<div class=\"ep-head\"><div class=\"crumbs\"><a href=\"#/board\">Board</a> / " + esc(d.id) + "</div>" +
       "<div class=\"ep-head-top\"><h1>" + esc(d.title) + "</h1>" + needsBadge(d.needs_what) + "</div>" +
-      "<div class=\"progress\">" + steps + "</div><div class=\"stage-text\">" + (d.stage === "rejected" ? "<b class=\"red-text\">Rejected</b> · off the board, files kept" : "Stage " + (si + 1) + " of " + STAGES.length + ": <b>" + esc(STAGE_LABEL[d.stage] || d.stage) + "</b>") + "</div></div>" +
+      "<div class=\"progress\">" + steps + "</div><div class=\"stage-text\">" + (d.stage === "rejected" ? "<b class=\"red-text\">Rejected</b> · off the board, files kept" : "Stage " + (at + 1) + " of " + stages.length + ": <b>" + esc(STAGE_LABEL[d.stage] || d.stage) + "</b>") + "</div></div>" +
       "<nav class=\"tabs\">" + tabs + "</nav><div id=\"tab\"></div>");
     drawTab();
   }
@@ -937,7 +946,7 @@
     if (!el || !state.detail) return;
     const d = state.detail;
     const map = { review: tabReview, script: tabScript, research: tabResearch, post: d.purana ? tabPublish : tabPost, tracking: tabTracking, build: tabBuild, story: tabStory, clips: tabClips };
-    const fn = map[state.route.tab] || (d.purana ? tabStory : tabReview);
+    const fn = d.upload && !UPLOAD_TABS.some((t) => t[0] === state.route.tab) ? tabReview : map[state.route.tab] || (d.purana ? tabStory : tabReview);
     fn(el, state.detail);
   }
 
@@ -1219,9 +1228,10 @@
         "<div class=\"btn-row\"><span id=\"unmark-wrap\"><button class=\"btn btn-small btn-ghost\" type=\"button\" id=\"unmark-posted\">Unmark as posted</button></span></div></section>";
     } else {
       html += "<section class=\"panel gate\"><h2>Publish to " + esc(chName()) + "</h2>" +
-        (approved ? "<p>Posts the approved video with the caption below, then adds the first comment. An approved video posts only when you click here (or chose Approve &amp; post), at the time you schedule, or when the daily posting job takes it.</p>" : "<p class=\"muted\">Approve the video on the <a href=\"" + epLink(d.id, "review") + "\">Review</a> tab first.</p>") +
-        "<p class=\"small\"><b>AI label:</b> this reel uses AI-made art. The API cannot set Instagram's “AI info” label, so after it posts, open the reel in the app (… → Edit → AI label) and switch it on.</p>" +
-        (!f.caption_txt ? "<p class=\"red-text small\">caption.txt is missing: ask Claude to write the caption first.</p>" : "") +
+        (approved ? "<p>Posts the approved video with the caption below, then adds the first comment. An approved video posts only when you click here (or chose Approve &amp; post), at the time you schedule, or when " + (d.auto_on ? "full automation takes it (one a day, oldest approval first)" : "the daily posting job takes it") + ".</p>" : "<p class=\"muted\">Approve the video on the <a href=\"" + epLink(d.id, "review") + "\">Review</a> tab first.</p>") +
+        (d.upload ? "<p class=\"small\"><b>AI label:</b> " + (d.upload.ai_made ? "you marked this video as AI-made, so Reelsmith asks Instagram to add its AI label. Check it in the app after posting." : "not added. If the video is AI-made, tick it under the caption.") + "</p>"
+          : "<p class=\"small\"><b>AI label:</b> this reel uses AI-made art. The API cannot set Instagram's “AI info” label, so after it posts, open the reel in the app (… → Edit → AI label) and switch it on.</p>") +
+        (!f.caption_txt ? "<p class=\"red-text small\">There is no caption yet: write one below, or ask Claude to.</p>" : "") +
         trialPickHtml(((st.publish || {}).trial) || d.trial_default || "off") +
         (sched ? "<p class=\"sched-on\">🕒 Scheduled to post <b>" + esc(fmtDate(sched)) + "</b> as the reel type chosen above. The daily posting job leaves it alone.</p>" : "") +
         (missed && !sched ? "<p class=\"red-text small\">The post scheduled for " + esc(fmtDate(missed)) + " was missed because the dashboard was not running then. Choose a new time.</p>" : "") +
@@ -1233,12 +1243,12 @@
         "<div class=\"inline-input\"><input type=\"url\" id=\"manual-ig\" placeholder=\"https://www.instagram.com/reel/…\" autocomplete=\"off\"><span id=\"mark-wrap\"><button class=\"btn\" type=\"button\" id=\"mark-posted\">Mark as posted</button></span></div></section>";
     }
     html += "<div class=\"player-wrap\"><div>" + (d.final_video ? "<div class=\"player\"><video controls preload=\"metadata\" playsinline src=\"" + esc(d.final_video) + "\"></video></div>" : "<div class=\"panel muted\">No video yet.</div>") + "</div>" +
-      "<div><section class=\"panel\"><h2>Caption</h2><pre class=\"pre-wrap\">" + esc(f.caption_txt || "(not written yet)") + "</pre></section>" +
-      "<section class=\"panel\"><h2>First comment (sources)</h2><pre class=\"pre-wrap\">" + esc(f.first_comment_txt || "(not written yet)") + "</pre></section></div></div>";
+      "<div>" + textsHtml(d) + "</div></div>";
     const last = latestJob("publish");
     html += autoReplyHtml(f.auto_reply_json).html;
     if (last) html += "<section class=\"panel\"><h2>Last publish attempt</h2>" + jobBox(last) + "</section>";
     el.innerHTML = html;
+    bindTexts(el, d);
     bindAutoReply(el, d);
     bindLogs(el);
     const mp = $("#mark-posted", el);
@@ -1263,6 +1273,7 @@
     if (sc) sc.onclick = () => { $("#sched-pub", el).hidden = true; };
     const sg = $("#sched-pub-go", el);
     if (sg) sg.onclick = async () => {
+      if (textsBlock()) return;
       const at = readSchedule(el, "sched-pub");
       if (!at) return;
       const tr = (el.querySelector("input[name=trial]:checked") || {}).value || "off";
@@ -1279,6 +1290,7 @@
     }, { yes: "Cancel schedule" });
     const pb = $("#publish-now", el);
     if (pb) pb.onclick = (ev) => {
+      if (textsBlock()) return;
       const tr = (el.querySelector("input[name=trial]:checked") || {}).value || "off";
       const q = tr === "off" ? "Publish this reel to " + chName() + " now? It goes live to everyone immediately."
         : "Publish to " + chName() + " as a trial reel now? Only people who do not follow you see it" + (tr === "auto" ? ", until Instagram shares it with everyone." : ", until you share it in the app.");
@@ -1354,7 +1366,8 @@
         "Read the script on the <a href=\"" + epLink(d.id, "script") + "\">Script</a> tab and the facts on the <a href=\"" + epLink(d.id, "research") + "\">Research</a> tab. Approving lets Claude record the voice.", true);
     }
     const videos = d.videos || [];
-    if (d.purana) html += audioPanelHtml(d, true);
+    if (d.upload) html += runningBanner() + uploadNoteHtml(d);
+    if (d.purana && !d.upload) html += audioPanelHtml(d, true);
     if (videos.length) {
       const opts = videos.slice().sort((a, b) => String(b.mtime).localeCompare(String(a.mtime))).map((v) =>
         "<option value=\"" + esc(v.name) + "\"" + (v.name === finalName ? " selected" : "") + ">" + esc(v.name) + (v.name === finalName ? " (final)" : "") + " · " + esc(v.size_mb) + " MB</option>").join("");
@@ -1365,15 +1378,19 @@
         "<div class=\"btn-row\"><span id=\"use-final-wrap\"><button class=\"btn btn-small\" id=\"use-final\" type=\"button\" hidden>Use as final</button></span>" +
         "<a class=\"btn btn-small btn-ghost\" id=\"video-open\" href=\"" + esc(curV.url) + "\" target=\"_blank\" rel=\"noopener\">Open in new tab ↗</a><button class=\"btn btn-small\" type=\"button\" id=\"video-share\">Share…</button></div></div>" +
         "<div>" + (d.needs_what === "review_video" ? "<div class=\"btn-row\"><button class=\"btn btn-small\" type=\"button\" data-tg-send>📲 Send to Telegram</button></div>" : "") + gateHtml("video", "Video", st.video_review,
-          d.stage_index < STAGES.indexOf("video") ? "No render reviewed yet." : "Watch the final render with sound. " + (d.purana ? (st.posted_at ? "Already posted." : "<b>Approve &amp; post</b> publishes it to " + esc(chName()) + " right away. <b>Approve &amp; schedule</b> posts it at a date and time you pick. <b>Approve only</b> keeps it ready to post: " + (d.daily_post ? "the daily posting job posts it at " + esc(d.daily_post) + " (next in line), or press Publish now on the Publish tab." : "post it from the Publish tab when you're ready.")) : "Approving lets you make the post kit."), d.stage === "review" || d.stage_index >= STAGES.indexOf("video"),
+          d.stage_index < STAGES.indexOf("video") ? "No render reviewed yet." : "Watch the final render with sound. " + (d.purana ? (st.posted_at ? "Already posted." : "<b>Approve &amp; post</b> publishes it to " + esc(chName()) + " right away. <b>Approve &amp; schedule</b> posts it at a date and time you pick. <b>Approve only</b> keeps it ready to post: " + (d.daily_post ? "the daily posting job posts it at " + esc(d.daily_post) + " (next in line), or press Publish now on the Publish tab." : d.auto_on ? "full automation posts it in its daily slot, oldest approval first." : "post it from the Publish tab when you're ready.")) : "Approving lets you make the post kit."), d.upload ? ["review", "ready", "posted"].includes(d.stage) && !!(d.files || {}).caption_txt : d.stage === "review" || d.stage_index >= STAGES.indexOf("video"),
           d.purana && !st.posted_at ? { post: true, trial: ((st.publish || {}).trial) || d.trial_default || "off", daily: d.daily_post, scheduled: (st.publish || {}).scheduled_at } : null) +
-        historyHtml(st.history) + "</div></div>";
+        (d.upload ? "" : historyHtml(st.history)) + "</div></div>";
+      if (d.upload) html += textsHtml(d) + autoReplyHtml((d.files || {}).auto_reply_json).html + historyHtml(st.history);
+    } else if (d.upload) {
+      html += historyHtml(st.history);
     } else {
       html += "<div class=\"panel gate\"><h2>Video</h2><p class=\"muted\">No video rendered yet." +
         (d.stage_index >= STAGES.indexOf("voice") ? " Use the <a href=\"" + epLink(d.id, "build") + "\">Build</a> tab or ask Claude in the chat." : " It comes after the script is approved and the voice is recorded.") + "</p></div>";
       if (!scriptGate && st.history && st.history.length) html += "<div class=\"panel\">" + historyHtml(st.history) + "</div>";
     }
     el.innerHTML = html;
+    if (d.upload) { bindTexts(el, d); bindAutoReply(el, d); bindUpload(el, d); bindLogs(el); }
 
     $$("[data-approve-schedule]", el).forEach((b) => {
       const id = "sched-" + b.dataset.approveSchedule;
@@ -1382,6 +1399,7 @@
       if (cancel) cancel.onclick = () => { $("#" + id, el).hidden = true; };
       const go = $("#" + id + "-go", el);
       if (go) go.onclick = () => {
+        if (textsBlock()) return;
         const at = readSchedule(el, id);
         if (!at) return;
         const tr = ($("#approve-trial", el) || {}).value || "off";
@@ -1483,6 +1501,7 @@
     return "<section class=\"panel\"><h3>History</h3><ul class=\"history\">" + items + "</ul></section>";
   }
   async function submitReview(gate, st, note, btn, extra) {
+    if (st !== "rejected" && textsBlock()) return;
     btn.disabled = true;
     const id = state.route.id;
     let res = {};
@@ -1505,9 +1524,143 @@
         : res.scheduled_at ? "Video approved. It posts " + fmtDate(res.scheduled_at) + " (change it on the Publish tab)."
         : res.publishing ? "Video approved. Publishing now (see the Publish tab)."
         : res.publish_error ? "Video approved, but publishing did not start: " + res.publish_error
-        : extra && extra.publish === false ? "Video approved, not posted. " + ((state.detail && state.detail.daily_post) ? "The daily posting job takes it, or use the Publish tab." : "Post it from the Publish tab when you're ready.")
+        : extra && extra.publish === false ? "Video approved, not posted. " + (state.detail && state.detail.auto_on ? "Full automation posts it in its daily slot." : (state.detail && state.detail.daily_post) ? "The daily posting job takes it, or use the Publish tab." : "Post it from the Publish tab when you're ready.")
         : "Video approved.");
     }
+  }
+
+  // --- Title, caption, first comment: the owner's own edits, on every episode that is not posted yet
+  function unsavedTexts() { return !!$("#main [data-unsaved]"); }
+  function textsBlock() {
+    if (!unsavedTexts()) return false;
+    toast("You changed the title, caption, comment or keyword message. Save that first.");
+    return true;
+  }
+  function textsHtml(d) {
+    const f = d.files || {};
+    if ((d.status || {}).posted_at) {
+      return "<section class=\"panel\"><h2>Caption</h2><pre class=\"pre-wrap\">" + esc(f.caption_txt || "(none)") + "</pre></section>" +
+        "<section class=\"panel\"><h2>First comment</h2><pre class=\"pre-wrap\">" + esc(f.first_comment_txt || "(none)") + "</pre></section>";
+    }
+    const busy = d.chat_running || !!runningJob();
+    const dis = busy ? " disabled" : "";
+    return "<section class=\"panel\" id=\"texts\"><h2>Title, caption and first comment</h2>" +
+      "<div class=\"field\"><label for=\"tx-title\">Title <span class=\"muted\">(only shown here, not on Instagram)</span></label><input type=\"text\" id=\"tx-title\" maxlength=\"200\" value=\"" + esc(d.title || "") + "\"" + dis + "></div>" +
+      "<div class=\"field\"><label for=\"tx-caption\">Caption</label><textarea id=\"tx-caption\" rows=\"10\"" + dis + ">" + esc((f.caption_txt || "").trim()) + "</textarea><small class=\"muted\" id=\"tx-count\"></small></div>" +
+      "<div class=\"field\"><label for=\"tx-comment\">First comment <span class=\"muted\">(optional)</span></label><textarea id=\"tx-comment\" rows=\"4\"" + dis + ">" + esc((f.first_comment_txt || "").trim()) + "</textarea></div>" +
+      (d.upload ? "<label class=\"sched-check\"><input type=\"checkbox\" id=\"tx-ai\"" + (d.upload.ai_made ? " checked" : "") + dis + "> This video is AI-made (asks Instagram to add its AI label)</label>" : "") +
+      "<div class=\"btn-row\"><button class=\"btn btn-small btn-gold\" type=\"button\" id=\"tx-save\"" + dis + ">Save texts</button>" +
+      (d.upload && !((d.status || {}).video_review && d.status.video_review.state === "approved") ? "<button class=\"btn btn-small\" type=\"button\" id=\"tx-write\"" + dis + ">" + (f.caption_txt ? "Let Claude write them again" : "Let Claude write them") + "</button>" : "") + "</div>" +
+      (d.upload ? "<div class=\"note-box\" id=\"tx-note\" hidden><label for=\"tx-note-text\">What should Claude know or do differently? (optional)</label><textarea id=\"tx-note-text\"></textarea>" +
+        "<div class=\"btn-row\" style=\"margin-top:8px\"><button class=\"btn btn-small btn-gold\" type=\"button\" id=\"tx-write-go\">Write them</button><button class=\"btn btn-small btn-ghost\" type=\"button\" id=\"tx-write-no\">Cancel</button></div></div>" : "") + "</section>";
+  }
+  function bindTexts(el, d) {
+    const box = $("#texts", el);
+    if (!box) return;
+    const cap = $("#tx-caption", box);
+    const count = () => { const n = cap.value.trim().length, c = $("#tx-count", box); c.textContent = n.toLocaleString() + " / 2,200 characters"; c.classList.toggle("red-text", n > 2200); };
+    count();
+    const mark = (e) => { if (e.target.id !== "tx-note-text") box.dataset.unsaved = "1"; count(); };
+    box.addEventListener("input", mark);
+    const ep = "/api/episode/" + encodeURIComponent(d.id);
+    $("#tx-save", box).onclick = async (ev) => {
+      ev.target.disabled = true;
+      const ai = $("#tx-ai", box);
+      try {
+        const body = { title: $("#tx-title", box).value, first_comment: $("#tx-comment", box).value };
+        if (cap.value.trim() || (d.files || {}).caption_txt) body.caption = cap.value;
+        if (ai) body.ai_made = ai.checked;
+        await POST(ep + "/texts", body);
+        delete box.dataset.unsaved;
+        if (unsavedTexts()) { toast("Texts saved. The keyword message is not saved yet.", "ok"); ev.target.disabled = false; }
+        else await afterStatusChange("Texts saved.");
+      } catch (e) { toast(e.message); ev.target.disabled = false; }
+    };
+    const w = $("#tx-write", box);
+    if (!w) return;
+    w.onclick = () => { $("#tx-note", box).hidden = false; $("#tx-note-text", box).focus(); };
+    $("#tx-write-no", box).onclick = () => { $("#tx-note", box).hidden = true; };
+    $("#tx-write-go", box).onclick = async (ev) => {
+      if (textsBlock()) return;
+      ev.target.disabled = true;
+      try { await POST(ep + "/write-texts", { note: $("#tx-note-text", box).value }); await afterStatusChange("Claude is writing the texts."); loadChat(); }
+      catch (e) { toast(e.message); ev.target.disabled = false; }
+    };
+  }
+
+  // --- A video made outside Reelsmith (owner, 24 Dec 2026)
+  function uploadNoteHtml(d) {
+    const info = d.upload.info || {};
+    let html = "";
+    if (d.needs_what === "upload_failed") {
+      html += "<section class=\"panel gate\"><h2>The video is not ready</h2><p>Preparing it stopped or failed. Your file is safe; the log on the <a href=\"#/jobs\">Jobs page</a> says why.</p>" +
+        "<div class=\"btn-row\"><button class=\"btn btn-gold\" type=\"button\" id=\"up-retry\">Try again</button></div></section>";
+    } else if (d.needs_what === "upload_texts") {
+      html += "<section class=\"panel gate\"><h2>This video needs a caption</h2><p class=\"small\">Write it below, or let Claude write it. If Claude already tried, its question is in the chat.</p></section>";
+    }
+    if ((info.warnings || []).length && !(d.status || {}).posted_at) html += "<section class=\"panel\"><h3>Check before you approve</h3><ul class=\"small\">" + info.warnings.map((w) => "<li>" + esc(w) + "</li>").join("") + "</ul></section>";
+    return html;
+  }
+  function bindUpload(el, d) {
+    const b = $("#up-retry", el);
+    if (b) b.onclick = async () => { await startJob("import", d.id, null, b); try { await loadEpisodes(); } catch (e) { /* ignore */ } refreshEpisode(); };
+  }
+  function sendVideo(file, onProgress) {          // XMLHttpRequest: fetch cannot report upload progress
+    return new Promise((ok, no) => {
+      const x = new XMLHttpRequest();
+      x.open("POST", "/api/upload/file");
+      x.setRequestHeader("Content-Type", "application/octet-stream");
+      x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+      x.onload = () => {
+        let r = null;
+        try { r = JSON.parse(x.responseText); } catch (e) { /* not JSON */ }
+        if (x.status === 200 && r) ok(r); else no(new Error((r && r.error) || "The upload failed (" + x.status + ")."));
+      };
+      x.onerror = () => no(new Error("The upload was cut off. Check the connection and try again."));
+      x.send(file);
+    });
+  }
+  function renderUploadPage() {
+    const c = state.channel || {};
+    setMain("<div class=\"page-head\"><div><h1>Upload a video</h1><p class=\"lede\">For a finished video made outside Reelsmith. You check it and approve it, then it posts like any other episode, with comment replies and stats.</p></div></div>" +
+      "<section class=\"panel upload-form\">" +
+      "<div class=\"field\"><label for=\"up-file\">Video <span class=\"muted\">(best: upright 1080×1920 MP4 with sound, 3 seconds to 15 minutes, up to 2 GB)</span></label><input type=\"file\" id=\"up-file\" accept=\"video/*,.mkv\"></div>" +
+      "<fieldset class=\"pick-set\"><legend>Title, caption and the rest</legend>" +
+        "<label class=\"pick\"><input type=\"radio\" name=\"up-write\" value=\"ai\" checked><span><b>Let Claude write them</b><small>Claude looks at the video and writes the title, caption and first comment by this channel's rules, plus the keyword and message when the channel uses comment replies. You check and change them before approving.</small></span></label>" +
+        "<label class=\"pick\"><input type=\"radio\" name=\"up-write\" value=\"me\"><span><b>I'll write them</b><small>You type them on the next page.</small></span></label></fieldset>" +
+      "<div class=\"field\"><label for=\"up-title\">Title <span class=\"muted\">(optional)</span></label><input type=\"text\" id=\"up-title\" maxlength=\"200\"></div>" +
+      "<div class=\"field\" id=\"up-notes-box\"><label for=\"up-notes\">What is the video about? <span class=\"muted\">(optional; names, sources or a link Claude should use)</span></label><textarea id=\"up-notes\" rows=\"4\" maxlength=\"4000\"></textarea></div>" +
+      "<label class=\"sched-check\" id=\"up-listen-box\"><input type=\"checkbox\" id=\"up-listen\" checked> Read the speech in the video with ElevenLabs (uses some of your credits; without it Claude sees only the pictures and your notes)</label>" +
+      "<label class=\"sched-check\"><input type=\"checkbox\" id=\"up-ai\"> This video is AI-made (asks Instagram to add its AI label)</label>" +
+      "<div class=\"btn-row\" style=\"margin-top:14px\"><button class=\"btn btn-gold\" type=\"button\" id=\"up-go\">Upload</button><span class=\"small\" id=\"up-status\" role=\"status\"></span></div>" +
+      "<progress id=\"up-bar\" max=\"1\" value=\"0\" hidden></progress></section>");
+    if (c.setup === "draft") $("#up-status").textContent = "This channel is not set up yet, so Claude does not know its caption rules.";
+    $$("input[name=up-write]").forEach((r) => { r.onchange = () => { const ai = $("input[name=up-write]:checked").value === "ai"; $("#up-notes-box").hidden = !ai; $("#up-listen-box").hidden = !ai; }; });
+    const go = $("#up-go"), bar = $("#up-bar"), note = $("#up-status");
+    go.onclick = async () => {
+      const file = $("#up-file").files[0];
+      if (!file) return toast("Choose the video first.");
+      if (file.size > 2 * 1024 * 1024 * 1024) return toast("That video is over 2 GB. Export a smaller file.");
+      const ai = $("input[name=up-write]:checked").value === "ai";
+      const body = { name: file.name, title: $("#up-title").value, notes: ai ? $("#up-notes").value : "", write: ai, listen: ai && $("#up-listen").checked, ai_made: $("#up-ai").checked };
+      const fields = $$(".upload-form input, .upload-form textarea, .upload-form button");
+      const leave = (e) => { e.preventDefault(); };
+      fields.forEach((x) => { x.disabled = true; });
+      window.addEventListener("beforeunload", leave);
+      bar.hidden = false;
+      note.textContent = "Uploading… keep this page open.";
+      try {
+        const r = await sendVideo(file, (p) => { bar.value = p; note.textContent = p < 1 ? "Uploading… " + Math.floor(p * 100) + "%. Keep this page open." : "Checking the video…"; });
+        body.token = r.token;
+        const made = await POST("/api/upload/create", body);
+        toast(ai ? "Uploaded. Claude writes the texts next; you can leave this page." : "Uploaded. It is ready to review in a minute.", "ok");
+        await loadEpisodes().catch(() => {});
+        if (bar.isConnected) location.hash = epLink(made.episode_id, "review");
+      } catch (e) {
+        toast(e.message);
+        if (bar.isConnected) { note.textContent = e.message; bar.hidden = true; bar.value = 0; fields.forEach((x) => { x.disabled = false; }); }
+      } finally { window.removeEventListener("beforeunload", leave); }
+    };
   }
 
   // --- Script tab
@@ -1583,11 +1736,13 @@
     const box = $("#ar-panel", el);
     if (!box) return;
     bindRuleCounters(box);
+    box.addEventListener("input", () => { box.dataset.unsaved = "1"; });
     $("#ar-save", box).onclick = async (ev) => {
       ev.target.disabled = true;
       try {
         const r = await POST("/api/episode/" + encodeURIComponent(d.id) + "/auto-reply", readRule(box));
         $("#ar-note", box).textContent = (r.warnings || []).join(" ");
+        delete box.dataset.unsaved;
         toast("Saved: " + r.auto_reply.keyword, "ok");
       } catch (e) { toast(e.message); }
       ev.target.disabled = false;
@@ -2122,7 +2277,7 @@
         if (j.state === "failed") toast((JOB_LABEL[j.action] || j.action) + " failed. The log shows why.");
         else toast((JOB_LABEL[j.action] || j.action) + " finished.", "ok");
         if (state.route.view === "episode" && j.episode === state.route.id) {
-          if (["build", "post", "story", "clips"].includes(state.route.tab)) drawTab();
+          if (["build", "post", "story", "clips"].includes(state.route.tab) && !unsavedTexts()) drawTab();
           afterJobRefresh();
         } else if (state.route.view === "jobs") renderJobs();
       }

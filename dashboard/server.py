@@ -238,9 +238,11 @@ def update_status(ep_id, fn, event=None, note=""):
 
 def episode_title(ep_id, st=None):
     st = st if st is not None else load_status(ep_id)
+    tj = read_json(os.path.join(ROOT, ep_id, "topic.json"), {})
+    if st.get("upload") and isinstance(tj, dict) and tj.get("title"):
+        return tj["title"]                 # an uploaded video: Claude or the owner writes the title after the episode exists
     if st.get("title"):
         return st["title"]
-    tj = read_json(os.path.join(ROOT, ep_id, "topic.json"), {})
     if isinstance(tj, dict) and tj.get("title"):
         return tj["title"]
     md = read_text(os.path.join(ROOT, ep_id, "research", "RESEARCH.md"))
@@ -249,6 +251,10 @@ def episode_title(ep_id, st=None):
             if line.startswith("# "):
                 return line[2:].strip()
     return ep_id
+
+
+def has_caption(ep_id):
+    return bool((read_text(os.path.join(ROOT, ep_id, "caption.txt")) or "").strip())
 
 
 def episode_videos(ep_id):
@@ -320,6 +326,13 @@ def derive(ep_id):
         due = metrics_due(st)
         if due:
             needs_what = f"metrics_{due[0]}"
+    elif st.get("upload") and not video_ok:            # made outside Reelsmith and uploaded: only the texts are made here
+        if job_running(ep_id) or CHAT.is_running(ep_id):
+            stage = "video"                            # being prepared, or Claude is writing the texts
+        elif not videos:
+            stage, needs_what = "video", "upload_failed"
+        else:
+            stage, needs_what = "review", "review_video" if has_caption(ep_id) else "upload_texts"
     elif videos:
         if video_ok:
             stage = "ready"
@@ -357,6 +370,8 @@ def derive(ep_id):
             needs_what = None
             if stage == "review" and st["video_review"].get("state") in (None, "", "pending"):
                 stage = "ready"           # in the automation's posting queue
+    elif needs_what == "publish" and auto_on():
+        needs_what = None                 # approved: the automation posts it from its queue (auto_queue)
     fv = final_video_name(ep_id, st, videos)
     return {"id": ep_id, "title": episode_title(ep_id, st), "stage": stage, "stage_index": STAGES.index(stage) if stage in STAGES else -1,
             "needs_you": needs_what is not None, "needs_what": needs_what, "metrics_due": due,
@@ -512,7 +527,7 @@ def episode_summary(ep_id):
     fv = x["final_video_name"]
     return {"id": ep_id, "title": x["title"], "stage": x["stage"], "stage_index": x["stage_index"],
             "needs_you": x["needs_you"], "needs_what": x["needs_what"], "updated_at": updated_at(ep_id),
-            "thumb": thumb_url(ep_id), "purana": x["purana"], "style": x["style"], "archived": bool(x["status"].get("archived")),
+            "thumb": thumb_url(ep_id), "purana": x["purana"], "style": x["style"], "uploaded": bool(x["status"].get("upload")), "archived": bool(x["status"].get("archived")),
             "final_video": media_url(os.path.join(ROOT, ep_id, fv)) if fv else None,
             "posted_at": x["status"].get("posted_at"), "scheduled_at": x["scheduled_at"],
             "views": next((m.get("views") for m in reversed(x["status"].get("metrics") or [])
@@ -634,7 +649,10 @@ def episode_detail(ep_id):
         kit_files = [{"name": n, "url": media_url(os.path.join(kit, n))} for n in sorted(os.listdir(kit))
                      if not n.startswith(".") and os.path.isfile(os.path.join(kit, n))]
     fv = x["final_video_name"]
-    return {"trial_default": trial_default, "daily_post": daily_post, "id": ep_id, "title": x["title"], "stage": x["stage"], "stage_index": x["stage_index"],
+    up = x["status"].get("upload")
+    if up:
+        up = {**up, "info": read_json(os.path.join(d, "upload", "info.json"), None)}
+    return {"upload": up or None, "auto_on": auto_on(), "trial_default": trial_default, "daily_post": daily_post, "id": ep_id, "title": x["title"], "stage": x["stage"], "stage_index": x["stage_index"],
             "needs_you": x["needs_you"], "needs_what": x["needs_what"], "metrics_due": x["metrics_due"],
             "style": x["style"], "clips_done_flag": x["clips_done"],
             "status": x["status"], "files": files, "credits": credits, "photos": photos, "videos": videos,
@@ -742,6 +760,17 @@ def find_item(data, item_id):
     raise ApiError(404, f"no topic with id {item_id!r}")
 
 
+def new_episode(slug):
+    """Make the next episode folder (call with TOPICS_LOCK held). Returns its id."""
+    nums = [int(n[1:4]) for n in os.listdir(ROOT) if EP_RE.match(n)]
+    n = max(nums) + 1 if nums else 1
+    if n > 999:
+        raise ApiError(409, "episode numbers are exhausted (e999 reached)")
+    ep_id = f"e{n:03d}-{slug}"
+    os.makedirs(os.path.join(ROOT, ep_id), exist_ok=False)
+    return ep_id
+
+
 def pick_topic(body):
     with TOPICS_LOCK:
         data = load_shortlist()
@@ -749,12 +778,7 @@ def pick_topic(body):
         if it.get("status") == "picked" and it.get("episode_id") and os.path.isdir(os.path.join(ROOT, it["episode_id"])):
             return {"episode_id": it["episode_id"]}
         slug = slugify(body.get("slug") or it.get("title", ""))
-        nums = [int(n[1:4]) for n in os.listdir(ROOT) if EP_RE.match(n)]
-        n = max(nums) + 1 if nums else 1
-        if n > 999:
-            raise ApiError(409, "episode numbers are exhausted (e999 reached)")
-        ep_id = f"e{n:03d}-{slug}"
-        os.makedirs(os.path.join(ROOT, ep_id), exist_ok=False)
+        ep_id = new_episode(slug)
         write_json_atomic(os.path.join(ROOT, ep_id, "topic.json"), {
             "title": it.get("title", ""), "hook": it.get("hook", ""), "why": it.get("why", ""),
             "pillar": it.get("pillar"), "format": it.get("format"),
@@ -825,7 +849,8 @@ def skip_topic(body):
 # ---------------------------------------------------------------- jobs
 JOB_ACTIONS = {"scout_fetch", "build", "check", "snapshot", "render", "postkit", "cleanup",
                "storyboard", "frame_redo", "clips", "clip_redo", "voice", "publish", "metrics"}
-JOB_ACTIONS.add("produce")
+JOB_ACTIONS |= {"produce", "import"}
+UPLOAD_ACTIONS = {"import", "publish", "cleanup", "postkit"}      # the only jobs an uploaded video takes
 GLOBAL_ACTIONS = {"scout_fetch", "metrics"}
 
 
@@ -878,6 +903,10 @@ class Jobs:
             ep_dir(ep)
             d = os.path.join(ROOT, ep)
             st0 = load_status(ep)
+            if bool(st0.get("upload")) and action not in UPLOAD_ACTIONS:
+                raise ApiError(400, "This video was made outside Reelsmith: there is no storyboard, voice or render to make for it.")
+            if action == "import" and (not st0.get("upload") or st0.get("posted_at") or st0.get("final_video")):
+                raise ApiError(400, "There is no uploaded video to prepare on this episode.")
             if action in ("frame_redo", "clip_redo") and not isinstance(body.get("scene"), int):
                 raise ApiError(400, "scene (number) is required")
             if action == "clips" and (st0.get("script_review") or {}).get("state") != "approved":
@@ -963,6 +992,17 @@ class Jobs:
                         run([py, TOOL("build_story.py"), ep], ROOT)
                     else:
                         run([py, "tools/build.py"], d)        # an old episode with its own build script
+                elif action == "import":
+                    # a video the owner made elsewhere: playable copy, frames, speech; then Claude writes the texts
+                    up = load_status(ep).get("upload") or {}
+                    run([PY, TOOL("video_import.py"), ep] + (["--listen"] if up.get("listen") else []), ROOT)
+                    fv = (read_json(os.path.join(d, "upload", "info.json"), {}) or {}).get("final")
+                    if not fv or not os.path.isfile(os.path.join(d, fv)):
+                        raise RuntimeError("the uploaded video could not be prepared")
+                    update_status(ep, lambda st: st.__setitem__("final_video", fv), event="upload:ready", note=fv)
+                    outputs = [media_url(os.path.join(d, fv))]
+                    if up.get("write") and not has_caption(ep):
+                        write_upload_texts(ep)
                 elif action == "produce":
                     # founder approved the storyboard: clips → voice → build → render, no further prompts (17 Nov 2026)
                     py = PY
@@ -1222,6 +1262,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.serve_file("index.html", STATIC)
             if method == "GET" and path.startswith("/static/"):
                 return self.serve_file(path[len("/static/"):], STATIC)
+            if path == "/api/upload/file" and method == "POST":            # the video itself: raw bytes, straight to disk
+                return self.send_json(self.receive_video())
             if path.startswith("/api/"):
                 big = path == "/api/faces/upload"          # a face sheet image comes as base64 in the JSON body
                 body = self.read_body(15_000_000 if big else 2_000_000) if method == "POST" else None
@@ -1242,6 +1284,45 @@ class Handler(BaseHTTPRequestHandler):
                 self.error_json(500, f"{type(e).__name__}: {e}")
             except Exception:
                 pass
+
+    def receive_video(self):
+        """Save an uploaded video under dashboard-data/uploads/ and check that it can be used. Returns its token, which
+        POST /api/upload/create turns into an episode. A file nobody turned into an episode goes after a day."""
+        import video_import
+        self.close_connection = True                # a refused upload leaves unread bytes: never reuse this connection
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0:
+            raise ApiError(400, "no video was sent")
+        if n > UPLOAD_MAX:
+            raise ApiError(413, f"The video is over {UPLOAD_MAX // 1024 ** 3} GB. Export a smaller file (1080×1920, MP4).")
+        os.makedirs(UPLOADS, exist_ok=True)
+        for old in glob.glob(os.path.join(UPLOADS, "*.part")):
+            if datetime.now().timestamp() - os.path.getmtime(old) > 86400:
+                os.remove(old)
+        if shutil.disk_usage(UPLOADS).free < 3 * n + 1024 ** 3:
+            raise ApiError(507, "There is not enough free disk space on this computer for that video.")
+        token = uuid.uuid4().hex
+        path = os.path.join(UPLOADS, token + ".part")
+        try:
+            self.connection.settimeout(120)
+            left = n
+            with open(path, "wb") as f:
+                while left:
+                    chunk = self.rfile.read(min(1024 * 1024, left))
+                    if not chunk:
+                        raise ApiError(400, "The upload was cut off. Try again.")
+                    f.write(chunk)
+                    left -= len(chunk)
+            info = video_import.probe(path)
+        except Exception as e:
+            if os.path.exists(path):
+                os.remove(path)                    # a broken or unusable upload; the owner's own file is untouched
+            if isinstance(e, ValueError):
+                raise ApiError(400, str(e))
+            if isinstance(e, TimeoutError):
+                raise ApiError(408, "The upload stopped. Try again.")
+            raise
+        return {"token": token, "info": info, "warnings": video_import.warnings(info)}
 
     def api(self, method, parts, body):
         G, P = method == "GET", method == "POST"
@@ -1321,6 +1402,8 @@ class Handler(BaseHTTPRequestHandler):
             return styles_payload()
         if parts == ["topics"] and G:
             return topics_payload()
+        if parts == ["upload", "create"] and P:
+            return create_upload(body)
         if parts == ["topics", "queue"] and P:
             return queue_topic(body)
         if parts == ["telegram", "status"] and G:
@@ -1442,6 +1525,12 @@ class Handler(BaseHTTPRequestHandler):
         raise ApiError(404, "not found")
 
     def episode_post(self, ep, what, body):
+        if what == "texts":                               # the owner's title, caption and first comment
+            return save_texts(ep, body)
+        if what == "write-texts":                         # Claude writes (or rewrites) the texts of an uploaded video
+            return rewrite_upload_texts(ep, body)
+        if what in ("style", "restyle", "voice", "speaker", "music") and load_status(ep).get("upload"):
+            raise ApiError(400, "This video was made outside Reelsmith: only its texts can be changed here.")
         if what == "style":
             return set_style(ep, str(body.get("style") or ""))
         if what == "review":
@@ -1594,7 +1683,7 @@ class Handler(BaseHTTPRequestHandler):
             ctx = chat_ctx("scope: global")
         else:
             ep_dir(scope)
-            ctx = chat_ctx(f"scope: {scope} · episode folder: {CH_REL}/{scope}/ · stage: {derive(scope)['stage']}")
+            ctx = chat_ctx(f"scope: {scope} · episode folder: {CH_REL}/{scope}/ · stage: {derive(scope)['stage']}" + upload_ctx(scope))
         if not CHAT.send(scope, msg, ctx):
             raise ApiError(409, "Claude is already working in this chat")
         return {"ok": True}
@@ -1694,6 +1783,140 @@ RUNNER_PROMPT = ("Daily runner: produce the storyboard for this picked topic. Fi
     "choosing the art style, so do not ask for confirmation for the frames; stop after the frames for the storyboard review.")
 
 
+# ---------------------------------------------------------------- videos made outside Reelsmith (owner, 24 Dec 2026)
+# Topics or Board → Upload a video. The file becomes an episode that skips every making step: job "import" prepares it
+# (tools/video_import.py), Claude writes the texts, the owner checks them and approves, and from there it is an episode
+# like any other (post now, schedule, daily job, the automation's approved queue, comment replies, stats).
+UPLOADS = os.path.join(DATA, "uploads")
+UPLOAD_MAX = 2 * 1024 ** 3
+UPLOAD_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".ts"}
+CAPTION_MAX, HASHTAGS_MAX = 2200, 30
+
+UPLOAD_PROMPT = (
+    "The owner uploaded a finished video that was made outside Reelsmith. Write its texts, nothing else: there is no "
+    "research, script, storyboard, voice or render to make, and the video files must not be changed. First read this channel's "
+    "CHANNEL.md (language, caption style, hashtags, posting and respect rules) and docs/PRODUCTION.md, Comment replies. Then find out "
+    "what the video is: read upload/info.json, LOOK at every sheet it lists (frames left to right, top to bottom; `times` "
+    "gives the second of each), read upload/transcript.txt if it exists (made by a machine: names can be wrong, check them "
+    "against the text on screen), and topic.json, where `why` holds the owner's own notes, which win over what you guess. Write, "
+    "in the episode folder:\n"
+    "- topic.json: {title} and `hook` (one line). Keep the other keys.\n"
+    "- caption.txt: as CHANNEL.md says, natively in the channel's language, at most 2,200 characters and 30 hashtags.\n"
+    "- first-comment.txt: as CHANNEL.md says. List sources only for facts the video states and only ones you opened and that "
+    "support them; never invent one. {ai}\n"
+    "- auto-reply.json: only when CHANNEL.md has comment replies switched on, in the format of docs/PRODUCTION.md. Never invent a "
+    "link or promise a resource that does not exist; if there is nothing to send, leave the file out.\n"
+    "Say only what the video or the owner's notes show. If you cannot tell what the video is about, write no caption "
+    "and ask the owner one clear question. Otherwise finish with two or three lines: what you wrote and what they should check. The "
+    "owner reviews and approves; never approve or post.")
+UPLOAD_CHANGES = ("This video was made outside Reelsmith and uploaded. Change only its texts (topic.json title, caption.txt, "
+                  "first-comment.txt, auto-reply.json). If the note asks for a change to the video itself, say that it has to be edited "
+                  "where it was made and uploaded again. Then stop for the review.")
+
+
+def upload_ctx(ep):
+    return " · uploaded video made outside Reelsmith: " + UPLOAD_CHANGES if load_status(ep).get("upload") else ""
+
+
+def create_upload(body):
+    """A received file (receive_video) → an episode, and the job that prepares it."""
+    token = str(body.get("token") or "")
+    src = os.path.join(UPLOADS, token + ".part")
+    if not re.fullmatch(r"[0-9a-f]{32}", token) or not os.path.isfile(src):
+        raise ApiError(404, "The uploaded file is gone. Choose the video again.")
+    stem, ext = os.path.splitext(os.path.basename(str(body.get("name") or "").replace("\\", "/")))
+    ext = ext.lower() if ext.lower() in UPLOAD_EXT else ".mp4"
+    title = " ".join(str(body.get("title") or "").split())[:200]
+    notes = str(body.get("notes") or "").strip()[:4000]
+    shown = title or " ".join(re.sub(r"[_-]+", " ", stem).split())[:80] or "Uploaded video"
+    up = {"at": now_iso(), "file": (stem + ext)[:200], "title_by_owner": bool(title), "write": bool(body.get("write", True)),
+          "listen": bool(body.get("listen")), "ai_made": bool(body.get("ai_made"))}
+    with TOPICS_LOCK:
+        ep = new_episode(slugify(title or stem) if (title or stem) else "uploaded-video")
+    d = os.path.join(ROOT, ep)
+    os.makedirs(os.path.join(d, "upload"), exist_ok=True)
+    os.replace(src, os.path.join(d, "upload", "original" + ext))
+    write_json_atomic(os.path.join(d, "topic.json"), {"title": shown, "hook": "", "why": notes, "sources": [],
+                                                      "picked_at": now_iso(), "origin": "upload"})
+    update_status(ep, lambda st: st.__setitem__("upload", up), event="uploaded", note=up["file"])
+    JOBS.start({"action": "import", "episode": ep})
+    return {"episode_id": ep}
+
+
+def write_upload_texts(ep, note=""):
+    up = load_status(ep).get("upload") or {}
+    msg = UPLOAD_PROMPT.format(
+        title="keep the `title` as it is (the owner typed it)" if up.get("title_by_owner") else "`title` (short, in the channel's language)",
+        ai="The owner says the video is AI-made: say so where CHANNEL.md puts it." if up.get("ai_made")
+        else "The owner did not mark the video as AI-made: do not say that it is.")
+    if note:
+        msg += f"\n\nTexts may already exist: rewrite them. The owner asks: {note}"
+    ctx = chat_ctx(f"uploaded video · episode folder: {CH_REL}/{ep}/ · stage: review")
+    return CHAT.send(ep, msg, ctx, display="Write the texts for this uploaded video." + (f" {note}" if note else ""))
+
+
+def rewrite_upload_texts(ep, body):
+    st = load_status(ep)
+    if not st.get("upload"):
+        raise ApiError(400, "This is for uploaded videos. For this episode, ask Claude in the chat.")
+    if st.get("posted_at"):
+        raise ApiError(400, "This video is already posted.")
+    if job_running(ep) or not episode_videos(ep):
+        raise ApiError(409, "The video is not ready yet.")
+    if (st.get("video_review") or {}).get("state") == "approved":
+        raise ApiError(409, "This video is approved. Change the texts by hand, or ask Claude in the chat.")
+    if not write_upload_texts(ep, str(body.get("note") or "").strip()[:1000] or ("Write new versions." if has_caption(ep) else "")):
+        raise ApiError(409, "Claude is already working on this video.")
+    return {"ok": True}
+
+
+def save_texts(ep, body):
+    """Title, caption and first comment as the owner typed them (Review and Publish tabs). Only the keys sent change."""
+    if load_status(ep).get("posted_at"):
+        raise ApiError(400, "This video is already posted: change its caption in the Instagram app.")
+    if CHAT.is_running(ep) or job_running(ep):
+        raise ApiError(409, "Something is still running on this video. Save when it is done.")
+    d = os.path.join(ROOT, ep)
+    title = " ".join(str(body["title"] or "").split())[:200] if "title" in body else None
+    if title == "":
+        raise ApiError(400, "The title is empty.")
+    files = {}
+    for key, name in (("caption", "caption.txt"), ("first_comment", "first-comment.txt")):
+        if key in body:
+            files[name] = str(body[key] or "").replace("\r\n", "\n").strip()
+    if "caption.txt" in files:
+        c = files["caption.txt"]
+        if not c:
+            raise ApiError(400, "The caption is empty.")
+        if len(c) > CAPTION_MAX:
+            raise ApiError(400, f"The caption is {len(c)} characters; Instagram allows {CAPTION_MAX:,}.")
+        tags = len(re.findall(r"(?<![^\s#])#[^\s#]+", c))
+        if tags > HASHTAGS_MAX:
+            raise ApiError(400, f"The caption has {tags} hashtags; Instagram allows {HASHTAGS_MAX}.")
+    if len(files.get("first-comment.txt", "")) > CAPTION_MAX:
+        raise ApiError(400, f"The first comment is over {CAPTION_MAX:,} characters.")
+    for name, text in files.items():
+        tmp = os.path.join(d, name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text + "\n" if text else "")
+        os.replace(tmp, os.path.join(d, name))
+    if title:
+        tp = os.path.join(d, "topic.json")
+        tj = read_json(tp, {}) or {}
+        tj["title"] = title
+        write_json_atomic(tp, tj)
+
+    def f(st):
+        if title:
+            st["title"] = title
+            if st.get("upload"):
+                st["upload"]["title_by_owner"] = True
+        if st.get("upload") and "ai_made" in body:
+            st["upload"]["ai_made"] = bool(body["ai_made"])
+    update_status(ep, f, event="texts:saved", note="by you")
+    return {"ok": True}
+
+
 SETUP_PROMPT = (
     "You are setting up a new channel together with its owner, in this chat. First read CLAUDE.md, SETUP.md part 3, and this "
     "channel's CHANNEL.md and channel.json. What the owner typed in the form: name \"{name}\", Instagram handle \"{handle}\", "
@@ -1759,6 +1982,13 @@ def review_episode(ep, gate, state, note="", publish=None, trial=None, schedule_
         raise ApiError(400, "gate must be script or video")
     if state not in ("approved", "changes", "pending", "rejected"):
         raise ApiError(400, "state must be approved, changes or rejected")
+    if gate == "video" and state == "approved" and load_status(ep).get("upload"):
+        if job_running(ep) or CHAT.is_running(ep):
+            raise ApiError(409, "This video is still being prepared, or Claude is still writing its texts. Approve it when that is done.")
+        if not episode_videos(ep):
+            raise ApiError(409, "The uploaded video is not ready yet.")
+        if not has_caption(ep):
+            raise ApiError(409, "This video has no caption yet. Write one, or let Claude write it, then approve.")
     if trial not in (None, "off", "manual", "auto"):
         raise ApiError(400, "trial must be off, manual or auto")
     if gate == "video" and state == "approved" and publish and load_status(ep).get("posted_at"):
@@ -1990,7 +2220,9 @@ def tg_changes(ep, gate, note):
                "`python reel.py clips <episode id> --scene N --note ...`, adjust sounds in scenes.json + scene_sfx, re-voice only if "
                "the script changed, then build_story, fast_render and check_sync, which must say PASS). The owner pre-approved the credits for this episode. "
                "Stop when the new render is ready for review.")
-    ctx = chat_ctx(f"Telegram change request · episode folder: {CH_REL}/{ep}/ · stage: {derive(ep)['stage']}")
+    if load_status(ep).get("upload"):
+        ask = f"Changes requested on video (owner, via Telegram): {note}\n\n{UPLOAD_CHANGES}"
+    ctx = chat_ctx(f"Telegram change request · episode folder: {CH_REL}/{ep}/ · stage: {derive(ep)['stage']}" + upload_ctx(ep))
     if not CHAT.send(ep, ask, ctx):
         raise RuntimeError("Claude is busy on this episode; try again in a few minutes")
     runner_log(f"{ep}: {what} changes via Telegram: {note[:80]}")
@@ -2018,11 +2250,15 @@ def tg_notify(ep, what):
                 fv = derive(ep)["final_video_name"]
                 if fv:
                     TG.video_ready(ep, os.path.join(ROOT, ep, fv))
+            elif what == "upload_texts":
+                TG.send(f"✍️ “{episode_title(ep)}” is uploaded but has no caption yet. Open it in the dashboard: write one, or let Claude write it.")
             elif what == "published":
                 st = load_status(ep)
                 tr = {"manual": "\n\n🧪 Trial reel: only people who do not follow you see it. To share it with everyone, open it in the Instagram app.",
                       "auto": "\n\n🧪 Trial reel: Instagram shares it with everyone if it does well."}.get(st.get("trial"), "")
-                TG.send(f"✅ Posted: {episode_title(ep, st)}\n{st.get('ig_url') or ''}{tr}\n\nPin the sources comment and switch on the AI label in the app.")
+                TG.send(f"✅ Posted: {episode_title(ep, st)}\n{st.get('ig_url') or ''}{tr}\n\n"
+                        + ("Pin the first comment in the app if you added one." if st.get("upload") and not (st["upload"].get("ai_made"))
+                           else "Pin the sources comment and switch on the AI label in the app."))
         except Exception as e:
             runner_log(f"{ep}: telegram {what} failed: {e}")
     threading.Thread(target=go, daemon=True).start()
@@ -2711,7 +2947,7 @@ def automation_status():
             failed.append({"id": e, "title": episode_title(e, st), "why": a["failed"].get("why")})
         elif not st.get("final_video"):
             making.append({"id": e, "title": episode_title(e, st), "style": a.get("style"), "stage": derive(e)["stage"]})
-    queue = [{"id": e, "title": episode_title(e), "style": (load_status(e).get("auto") or {}).get("style"),
+    queue = [{"id": e, "title": episode_title(e), "style": "uploaded" if load_status(e).get("upload") else (load_status(e).get("auto") or {}).get("style"),
               "approved": is_approved(e)} for e in auto_queue()]
     log = (read_text(os.path.join(DATA, "runner.log")) or "").splitlines()
     post = s.get("post") if (s.get("post") or {}).get("date") == t.date().isoformat() else None
@@ -2773,7 +3009,7 @@ def runner_loop():
             for ep in list_episode_ids():
                 x = derive(ep)
                 w = x["needs_what"]
-                if w in ("choose_style", "approve_storyboard", "review_video", "confirm_voice", "make_clips"):
+                if w in ("choose_style", "approve_storyboard", "review_video", "confirm_voice", "make_clips", "upload_texts"):
                     st = x["status"]
                     if (st.get("notified") or {}).get(w):
                         continue

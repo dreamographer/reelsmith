@@ -23,3 +23,6 @@ tools/bin/
 
 # third-party libraries fetched at a pinned version (python reel.py lemo fetch); they keep their own licences
 vendor/
+
+# test pictures of the example Blender scenes
+brand/examples/blender-scene/check/

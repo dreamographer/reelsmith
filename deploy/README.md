@@ -34,4 +34,11 @@ sudo systemctl enable --now reelsmith reelsmith-update.timer
 The server pulls with its own read-only GitHub deploy key (`~/.ssh/reelsmith_deploy`, host alias `github-reelsmith`
 in `~/.ssh/config`), so it can read this repository and nothing else, and can never push.
 
+## Blender on the server (28 Dec 2026)
+
+Blender 5.2.6 LTS, the official Linux build from blender.org, is unpacked in `~/.local/opt/` with a link in `~/.local/bin/`
+(no root needed). It renders on the Intel graphics through Vulkan, with no screen. `python reel.py blender fetch` sets up its
+connection to Claude in `vendor/blender-mcp/`; the updater runs that again when `tools/blender.py` changes. To update Blender,
+unpack the newer version next to the old one and move the link.
+
 After changing a unit file in `deploy/`, copy it again and run `sudo systemctl daemon-reload`.

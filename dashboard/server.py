@@ -408,6 +408,8 @@ def styles_payload():
                 avail = avail and lemo.ready()
             except ImportError:
                 avail = False
+        if STYLE_MODES[it["id"]]["frames"] == "blender":
+            avail = style_usable(it["id"])
         out.append({**it, **STYLE_MODES[it["id"]], "sample": media_url(img) if os.path.isfile(img) else None,
                     "sample_video": media_url(vid) if os.path.isfile(vid) else None,
                     "needs_moda": needs_moda, "available": avail})
@@ -473,6 +475,23 @@ def style_brief(style):
                 "--sheet (one picture a second per scene, in storyboard/film/check/). LOOK at every still and sheet and fix the "
                 "page until each scene reads clearly, the figure acts (anticipation, action, follow-through) and no face is "
                 "cut off or covered, before you stop.")
+    elif how["frames"] == "blender":
+        txt += (" This is the REALISTIC 3D style, made in Blender: NO image model, skip storyboard/characters.txt and Moda. First "
+                "use the Skill tool to load `realistic-video` and read its Blender template (B): the look must be realistic, never "
+                "plastic, flat or cartoon-like. Then read brand/ART-STYLE.md (Realistic 3D), tools/blender_kit/kit.py (the functions that make "
+                "each of the 12 passes) and brand/examples/blender-scene/. Write storyboard/blender/cast.py (materials, props and sets "
+                "scenes share) and one storyboard/blender/sNN.py per scene with build(K, dur). Use scanned free models, surfaces and "
+                "skies wherever they fit (python reel.py blender find model|texture|hdri <English words>, then blender get <kind> <id>): they look far more real "
+                "than shapes made in code. You have a live Blender through the MCP tools mcp__blender__*: with execute_blender_code run "
+                "`import kit as K; result = {'png': K.preview('<episode folder>/storyboard/blender', <scene>, t=<second>, dur=<seconds>, "
+                "upto=<how many of the 12 passes>)}`, then Read that picture. Work as the skill says: fix the model, layout and camera first (upto=0), "
+                "then add the passes and look again, and change only the pass that is wrong. If the MCP tools are missing, use python reel.py "
+                "blender_scenes <this episode> --passes --scene <n> instead. Compose for upright: subject large in the middle two thirds, "
+                "nothing important in the bottom 420 px where captions go, faces never in close-up. scenes.json still needs n, vo, en, sfx, "
+                "seconds (just over the narration line's length: every second costs a minute of rendering or more) and a one-line `prompt`. "
+                "Then run python reel.py storyboard <this episode> --scene <n> for each scene (one at a time: a still takes up to a minute) and python reel.py "
+                "blender_scenes <this episode> --sheet --scene <n>. LOOK at every still and sheet and fix the scene until it reads clearly and looks like a "
+                "photograph before you stop. Do not render the clips.")
     elif how["frames"] == "film":
         lib = "vendor/lemo-opuscar"
         txt += (f" This is a FILM style from the Lemo-Opuscar library: NO image model, skip storyboard/characters.txt and Moda. "
@@ -2349,6 +2368,8 @@ def set_style(ep, style):
         raise ApiError(400, f"unknown style {style!r}")
     if (STYLE_MODES[style]["frames"] == "moda" or STYLE_MODES[style]["clips"] == "ai") and not moda_ready(wait=True):
         raise ApiError(409, "This style needs Moda (image frames or AI clips). Install the Moda CLI and log in, or pick a code-only style.")
+    if STYLE_MODES[style]["frames"] == "blender" and not style_usable(style):
+        raise ApiError(409, "This style needs Blender on this computer. The home page check list has the steps.")
     with STYLE_LOCK:
         x = derive(ep)
         old = x["style"] or STYLE_DEFAULT
@@ -2389,6 +2410,8 @@ def restyle(ep, style):
     and renders to the channel's .trash/ (never deleted); Claude redraws the storyboard in the new style."""
     if style not in STYLE_MODES:
         raise ApiError(400, f"unknown style {style!r}")
+    if STYLE_MODES[style]["frames"] == "blender" and not style_usable(style):
+        raise ApiError(409, "This style needs Blender on this computer. The home page check list has the steps.")
     if not style_usable(style):
         raise ApiError(409, "This style needs Moda (image frames or AI clips). Install the Moda CLI and log in, or pick a code-only style.")
     x = derive(ep)
@@ -2602,6 +2625,9 @@ def style_usable(sid):
             return lemo.ready() and bool(faces.sets())
         except (SystemExit, ImportError):
             return False
+    if m["frames"] == "blender":
+        import blender
+        return blender.ready()
     return not (m["frames"] == "moda" or m["clips"] == "ai") or moda_ready(wait=True)
 
 

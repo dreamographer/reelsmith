@@ -68,6 +68,7 @@ Inside an episode:
 | `storyboard/motion/sNN.json` | what moves in a frame (style `flat-coded`) |
 | `storyboard/code/cast.py`, `sNN.py` | the drawing code (the all-code styles) |
 | `storyboard/film/index.html` + `.js` | the page that draws every scene (the `film-<slug>` styles); `film/check/` holds your own check sheets |
+| `storyboard/blender/cast.py`, `sNN.py` | the 3D scenes (style `blender`); `blender/check/` holds your own check pictures |
 | `storyboard/faces/<NAME>/` | face sets uploaded for this episode only (style `facecut`); the channel's are in `brand/faces/` |
 | `assets/clips/cNN.mp4`, `assets/audio/vo.mp3`, `data/words.json` | clips, voice, word timings |
 | `eNNN-slug-vN-ig.mp4` | renders; a new render always gets the next free `-vN` |
@@ -149,11 +150,16 @@ Defined in `tools/art_style.py`, described in `brand/ART-STYLE.md`. The owner pi
 | `code` (paper puppet), `shadow` (shadow play), `blockprint` (four-ink print), `papercraft`, `stopmotion`, `collage`, `origami`, `clay` | drawn in code (`tools/puppet.py`) | rendered from the same code | no |
 
 | `facecut` (face-cut collage: the owner's own character from an uploaded face sheet) | one web page per episode with Reelsmith's kit (`brand/examples/facecut/`, `python reel.py faces kit`) | rendered from the same page | no, but needs `python reel.py lemo fetch` |
+| `blender` (realistic 3D: sets, objects, light and camera) | built in Blender, one file per scene (`tools/blender_kit/kit.py`) | rendered from the same files (`tools/blender_scenes.py`) | no, but needs Blender |
 | `film-<slug>` (96 styles from the Lemo-Opuscar library: 14 featured story looks such as shadow puppetry, ink wash, woodcut, plus explainers, diagrams, data, documentary, cartoons, print, games…) | one web page per episode in `storyboard/film/`, captured frame by frame (`tools/film_scenes.py`) | rendered from the same page | no, but needs `python reel.py lemo fetch` |
 
 `vendor/lemo-opuscar/` is someone else's library, fetched at a pinned version and not in git. Read its guides, never
 edit it, never copy its text or demo drawings into this repository or into an episode. For a film style use only the
 picture side of its guides; voice, music, sound, captions and mix stay with Reelsmith's tools.
+
+For the `blender` style load the `realistic-video` skill first (`.claude/skills/`) and follow the "Realistic 3D" section of
+`brand/ART-STYLE.md`. Only the chat of an episode in this style gets the live Blender (MCP tools `mcp__blender__*`), each run its
+own. `vendor/blender-mcp/` is Blender Lab's code, fetched at a pinned version: never edit it.
 
 The dashboard shows the Moda styles only while the Moda CLI is installed and logged in. `storyboard` and `clips`
 hand over to the right tool for the style, so the same commands and buttons work for all of them.
@@ -236,6 +242,7 @@ python reel.py script_len <episode>               # length check; must say OK be
 python reel.py storyboard <episode>               # character sheet + missing frames (or code stills)
 python reel.py storyboard <episode> --scene 4 --note "what to change"
 python reel.py clips <episode> [--scene 4]        # clips for the episode's style
+python reel.py blender find model temple           # free CC0 models, textures, skies; then: blender get model <id>
 python reel.py scene_sfx <episode>                # sound effects from the web, per scenes.json
 python reel.py voices find --gender female --age old   # search ElevenLabs voices (free); voices cast | fill <episode>
 python reel.py vo_elevenlabs <episode>            # narration (CREDITS: confirm unless in approved production)

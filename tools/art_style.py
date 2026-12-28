@@ -123,9 +123,13 @@ for _code_style in CODE_LOOKS:                            # drawn in code: the p
 # paper collage. Drawn as one web page per episode with Reelsmith's kit (brand/examples/facecut/), captured like a film
 # style. No image model.
 STYLES["facecut"] = STYLES["flat"]
+# `blender`: realistic 3D. Every scene is a Python file that builds a set in Blender with Reelsmith's realism kit
+# (tools/blender_kit/kit.py) and is rendered on this computer. No image model.
+STYLES["blender"] = STYLES["flat"]
 
 # How each style is produced. frames: "moda" (tools/storyboard.py) | "code" (tools/code_scenes.py --stills).
 # clips: "ai" (image-to-video, tools/clips.py) | "coded" (tools/code_clips.py) | "code" (tools/code_scenes.py --clips).
+# frames and clips "film": tools/film_scenes.py; "blender": tools/blender_scenes.py.
 # A style needs Moda when its frames are "moda" or its clips are "ai"; the dashboard hides those until Moda is connected.
 MODES = {
     "storybook": {"frames": "moda", "clips": "ai"},
@@ -141,6 +145,7 @@ MODES = {
     "origami": {"frames": "code", "clips": "code", "look": "origami"},
     "clay": {"frames": "code", "clips": "code", "look": "clay"},
     "facecut": {"frames": "film", "clips": "film", "kit": "facecut"},
+    "blender": {"frames": "blender", "clips": "blender"},
 }
 
 # What the dashboard shows on the style picker (order = display order). Costs are for a 10-scene episode, measured
@@ -169,6 +174,9 @@ INFO = [
     {"id": "facecut", "label": "Face-cut collage (your character, all code)", "cost": "0 credits",
      "about": "Your own character from a face sheet you upload: an ink stick figure with real photo heads that change "
               "expression with the story, in a torn-paper collage on a table. Upload the sheet under Characters."},
+    {"id": "blender", "label": "Realistic 3D (Blender)", "cost": "0 credits",
+     "about": "Real-looking sets, objects, light and camera, built and rendered in Blender: worn surfaces, low sun, fog, "
+              "reflections. People are seen from behind, far off or as silhouettes. The video takes one to three hours to render."},
     {"id": "caricature", "label": "Oil-paint caricature", "cost": "about 1,100 credits",
      "about": "Painterly light, exaggerated characters, more acting in the clips. Everyone stays dignified."},
     {"id": "storybook", "label": "Storybook", "cost": "about 1,100 credits",

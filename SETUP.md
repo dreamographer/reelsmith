@@ -50,6 +50,7 @@ engine works with what is connected and the home page shows what is missing.
 | **Claude Code** (logged in) | writes research, scripts, scene code; runs the dashboard chat and the daily runner | yes | its own login |
 | **ElevenLabs** | the narration voice | yes, to make a finished video | `ELEVENLABS_API_KEY` in `.env` (repository root) |
 | **Film-style library** | 96 more all-code art styles (shadow puppetry, ink wash, whiteboard, data viz, newsreel, pixel RPG…) | no | none: `python reel.py lemo fetch` (needs Node.js and git) |
+| **Blender** | the realistic 3D art style, rendered on this computer | no | none: install Blender 5.1 or newer, then `python reel.py blender fetch` connects it to Claude |
 | **Moda** | image frames and AI motion clips | no. Without it only the eight code styles show (paper puppet, shadow play, block print, papercraft, paper stop-motion, collage, origami, clay) | its own login (`moda login`) |
 | **Instagram** | post the reel, pull view counts | no. Without it the owner posts by hand from `ready-to-post/` | `IG_TOKEN`, `IG_USER_ID` in `channels/<slug>/.env` |
 | **Telegram** | approve storyboards and videos from the phone | no | `TELEGRAM_BOT_TOKEN` in `channels/<slug>/.env` |

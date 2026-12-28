@@ -64,6 +64,8 @@ from the repository root.
 - Style `facecut`: no sheet to make; the cast are the owner's face sets (`python reel.py faces list --episode <ep>`).
   Run `python reel.py faces kit <ep>` and write the scenes in `storyboard/film/main.js` with the kit
   (`brand/examples/facecut/README.md`). No face set: stop and ask the owner to upload one (Characters).
+- Style `blender`: no sheet. Load the `realistic-video` skill, then write `storyboard/blender/cast.py` and one `sNN.py` per
+  scene (`brand/ART-STYLE.md`, Realistic 3D; example `brand/examples/blender-scene/`). Set `seconds` just over each line's length.
 - `python reel.py storyboard <ep>` makes what is missing. **Look at every frame.** Redo the wrong ones:
   `--scene N --note "…"` for image styles; edit the scene code and run `--scene N` for code styles.
 - Style `flat-coded`: after the frames exist, write `storyboard/motion/sNN.json` for each (example

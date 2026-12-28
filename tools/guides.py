@@ -87,6 +87,27 @@ GUIDES = {
         ],
         "after": "To see every style in the library: `python reel.py lemo list`.",
     },
+    "blender": {
+        "why": "Adds the realistic 3D art style: sets, objects, light and camera built and rendered in Blender on this computer. No credits. The other styles work without it.",
+        "time": "10 minutes, free; about 1.5 GB. Needs a graphics chip from the last ten years. A 60-second video takes one to three hours to render on a small computer",
+        "steps": [
+            "Mac: in Terminal run `brew install --cask blender`. Or download it from [blender.org/download](https://www.blender.org/download/) and drag it to Applications.",
+            "Windows: in PowerShell run `winget install BlenderFoundation.Blender.LTS.5.2`, or use the installer from [blender.org/download](https://www.blender.org/download/).",
+            "Linux: download the Linux file from [blender.org/download/lts](https://www.blender.org/download/lts/), unpack it into `~/.local/opt`, then run `ln -s ~/.local/opt/blender-*/blender ~/.local/bin/blender`. On a computer with no screen also run `sudo usermod -aG render,video $USER`, then log out and in.",
+            "Version 5.1 or newer is needed. Run `blender --version` in a new terminal: the version number means it worked (on a Mac it is enough that Blender is in Applications).",
+            "Restart this app: `python start.py --restart`. The style picker now shows **Realistic 3D (Blender)**.",
+        ],
+        "after": "Next: the line below, so Claude can see the scenes while it builds them.",
+    },
+    "blender_mcp": {
+        "why": "Connects Claude to Blender (Blender Lab's official MCP server), so Claude tries a 3D scene, looks at it and corrects it while it works. Without it Claude can only render test pictures one by one, which is slower.",
+        "time": "3 minutes, free; needs git",
+        "steps": [
+            "Make sure the Blender line above says Ready.",
+            "Open a terminal in the Reelsmith folder and run `python reel.py blender fetch`. It sets everything up in the `vendor` folder and leaves your own Blender settings alone.",
+            "When it says `ready`, restart this app: `python start.py --restart`. Nothing else to switch on: each episode in the Blender style gets its own Blender while Claude works on it.",
+        ],
+    },
     "elevenlabs": {
         "why": "The narrator's voice. A video cannot be finished without it.",
         "time": "3 minutes; free plan gives a small monthly amount, a 60-second story uses about 900 credits",

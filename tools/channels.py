@@ -168,9 +168,19 @@ def doctor(slug=None):
         ("moda", "Moda, logged in", moda, "needed for image styles and AI clips. Code-only styles work without it", False),
         ("lemo", "Film-style library", (ENGINE / "vendor" / "lemo-opuscar" / "node_modules" / "playwright-core").is_dir(),
          "14 more all-code art styles; optional", False),
+        ("blender", "Blender", _blender("ready"), "the realistic 3D art style; optional", False),
+        ("blender_mcp", "Blender connected to Claude", _blender("mcp_ready"), "lets Claude look at its 3D scenes while it builds them; optional", False),
         ("elevenlabs", "ElevenLabs key", has("ELEVENLABS_API_KEY"), "needed for the narration voice", True),
     ]
     return [_check(*c) for c in checks] + (channel_checks(slug) if slug else [])
+
+
+def _blender(what):
+    try:
+        import blender
+        return getattr(blender, what)()
+    except Exception:
+        return False
 
 
 def _check(gid, name, ok, hint, required):

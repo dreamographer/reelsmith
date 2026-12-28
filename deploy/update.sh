@@ -58,6 +58,9 @@ fi
 if echo "$changed" | grep -qx "tools/lemo.py"; then
     as_owner "$DIR/.venv/bin/python" reel.py lemo fetch >>"$LOG" 2>&1 && log "film library refetched" || log "film library fetch FAILED"
 fi
+if echo "$changed" | grep -qx "tools/blender.py"; then
+    as_owner env PATH="$(getent passwd "$OWNER" | cut -d: -f6)/.local/bin:$PATH" "$DIR/.venv/bin/python" reel.py blender fetch >>"$LOG" 2>&1 && log "Blender connection checked" || log "Blender connection setup FAILED"
+fi
 if echo "$changed" | grep -qvE '^(tools/|docs/|brand/|deploy/|README\.md|SETUP\.md|CLAUDE\.md|START-PROMPT\.md|channel-template/|\.gitignore)'; then
     systemctl restart "$UNIT" && log "restarted $UNIT" || log "restart FAILED"
 fi

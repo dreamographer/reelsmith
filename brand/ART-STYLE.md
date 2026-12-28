@@ -1,6 +1,6 @@
 # ART-STYLE.md: the art styles
 
-Thirteen house styles exist. An episode uses one, set by a one-word file `eNNN/storyboard/style.txt`. The owner chooses it in the dashboard (Storyboard tab, before the storyboard is made); the list, labels, costs and how each is produced live in `tools/art_style.py` (`STYLES`, `MODES`, `INFO`). Sample pictures for the picker: `brand/style-samples/`.
+Fourteen house styles exist. An episode uses one, set by a one-word file `eNNN/storyboard/style.txt`. The owner chooses it in the dashboard (Storyboard tab, before the storyboard is made); the list, labels, costs and how each is produced live in `tools/art_style.py` (`STYLES`, `MODES`, `INFO`). Sample pictures for the picker: `brand/style-samples/`.
 
 | Style | Look | Frames | Clips | Needs Moda | Episode cost (10 scenes) |
 |---|---|---|---|---|---|
@@ -17,6 +17,7 @@ Thirteen house styles exist. An episode uses one, set by a one-word file `eNNN/s
 | `caricature` | oil-paint look, exaggerated characters, real acting | image model | AI image-to-video | yes | about 1,100 |
 | `storybook` | warm painterly storybook, soft cel shading | image model | AI image-to-video | yes | about 1,100 |
 | `facecut` | face-cut collage: the owner's own character as an ink stick figure with real photo heads, in torn paper on a table | one web page, kit `brand/examples/facecut/` | rendered from the same page | no | 0 |
+| `blender` | realistic 3D: real-looking sets, objects, light and camera | built in Blender, `tools/blender_scenes.py` | rendered from the same files | no | 0 |
 
 The dashboard lists the Moda styles only while the Moda CLI is installed and logged in; the three code styles are always there.
 
@@ -223,3 +224,37 @@ expressions never moves the head. The owner checks the faces and switches off an
   channel has a face set of its own.
 - **Tested** (16 Dec 2026): sheet cutting on the owner's 12-face sheet, the kit through `film_scenes` stills and a
   6 s clip, upload, on/off and remove in the dashboard. Not yet made into a full episode by the runner.
+
+## `blender`: realistic 3D (28 Dec 2026)
+
+Every scene is a small Python file that builds a set in Blender; stills and clips are rendered from it on this computer. The
+goal is a picture that could be a photograph. Rules come from the `realistic-video` skill (`.claude/skills/realistic-video/`):
+name the physical effect, never "make it realistic", and add the effects one pass at a time with a test frame after each.
+
+| Pass | In the kit (`tools/blender_kit/kit.py`) |
+|---|---|
+| 1 textures, 2 relief, 3 roughness | `K.pbr("<id>")` photographed surfaces; `K.material(...)` worn surfaces made in code |
+| 4 sun, 5 soft shadows | `K.golden_hour()`, `K.night()`, `K.window()`, `K.lamp()`, `K.hdri("<id>")` |
+| 6 dark gaps | on by default (`ao=`) |
+| 7 light through thin things | `K.leaf()`, `sss=` for skin, wax, cloth |
+| 8 reflections | `K.pbr(..., wet=0.5)`, metal, glass, `coat=` |
+| 9 fog, 10 bloom | `K.fog()` 0.005 to 0.02; `K.finish(bloom=0.18)`. Cut these two first when a picture looks overdone |
+| 11 motion blur, 12 ACES colour | on by default |
+
+- **Files**: `storyboard/blender/sNN.py` with `build(K, dur)`, shared things in `cast.py`. Example: `brand/examples/blender-scene/`
+  (a lamp in a stone room, a traveller at sunrise). Seconds and metres.
+- **Free scanned assets first**: `python reel.py blender find model|texture|hdri <words>`, then `get`. Poly Haven, all CC0, no
+  credit needed. A scanned rock beats any rock made in code. Check that a model fits the story's place and time.
+- **One light tells the scene**: one clear key (low sun, flame, window) and a weak fill. Golden hour, puddles and fog are one look,
+  not a rule: use what the story's hour and place would have.
+- **People**: a person built in code never looks real up close. Show them from behind, far away, against the light, as a
+  shadow, or by what they touch; tell the rest through places and objects. `K.figure()` is for that, and for carved statues.
+  Never a face in close-up. A story that lives on faces and acting should use another style: say so to the owner.
+- **Nothing is ever fully still**: a slow camera, `K.sway()` on trees, lamps and cloth, a flickering flame, moving fog light.
+- **Check**: `python reel.py blender_scenes <episode> --passes --scene N` (one frame after each pass) and `--sheet` (a frame a second).
+  Floats: shadows, dark gaps. Plastic: roughness, textures, relief. Flat: fog, one clear key light. Digital movement: motion blur.
+- **Time**: on the server (Intel laptop graphics) about 2 s a frame for a simple set and more for trees and wide views, at 30
+  frames a second. A 60-second video takes one to three hours, one render at a time; a stopped clip continues where it was. Keep
+  `seconds` in `scenes.json` just over the spoken line. The kit thins a heavy model out once (a tree of 2 million
+  polygons made every frame six times slower) and refuses a scene above 4 million polygons, all copies counted.
+- **Not tested yet** (28 Dec 2026) on a full episode: the example scenes, stills, clips and the live connection were.

@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -18,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 
 IST = datetime.now().astimezone().tzinfo   # this computer's time zone
 TIMEOUT_S = 45 * 60
+TIMEOUT_BLENDER_S = 120 * 60   # building ten 3D sets and looking at test frames of each takes longer
 ALLOWED_TOOLS = [
     "Read", "Glob", "Grep", "Edit", "Write", "WebSearch", "WebFetch", "Skill",
     "Bash(python:*)", "Bash(python3:*)", "Bash(py:*)",
@@ -177,7 +179,18 @@ class ChatManager:
         return True
 
     # ---------- runner ----------
-    def _cmd(self, prompt, session_id, resume, system_mode):
+    def _blender(self, scope):
+        """True when this chat belongs to an episode in the `blender` art style and the connection is set up."""
+        try:
+            with open(os.path.join(os.path.dirname(os.path.dirname(self.dir)), scope, "storyboard", "style.txt"), encoding="utf-8") as f:
+                if f.read().strip() != "blender":
+                    return False
+            import blender
+            return blender.mcp_ready()
+        except (OSError, ImportError):
+            return False
+
+    def _cmd(self, scope, prompt, session_id, resume, system_mode):
         cmd = [claude_bin(), "-p", prompt, "--model", MODEL, "--output-format", "json", "--permission-mode", "dontAsk"]
         cmd += ["--resume", session_id] if resume else ["--session-id", session_id]
         if system_mode == "file":
@@ -185,7 +198,12 @@ class ChatManager:
         elif system_mode == "inline":
             with open(self.system_file, encoding="utf-8") as f:
                 cmd += ["--append-system-prompt", f.read()]
-        cmd += ["--allowedTools", ",".join(ALLOWED_TOOLS)]
+        tools = list(ALLOWED_TOOLS)
+        if self._blender(scope):                 # a live Blender of its own for this run (tools/blender.py mcp)
+            cmd += ["--mcp-config", json.dumps({"mcpServers": {"blender": {
+                "command": sys.executable, "args": [os.path.join(self.root, "tools", "blender.py"), "mcp"]}}})]
+            tools.append("mcp__blender")
+        cmd += ["--allowedTools", ",".join(tools)]
         cmd += ["--settings", json.dumps(self.isolation())]
         return cmd
 
@@ -245,7 +263,8 @@ class ChatManager:
         finally:
             out.close()
             err.close()
-        write_json_atomic(os.path.join(rd, "meta.json"), {"pid": proc.pid, "session_id": session_id, "started": time.time()})
+        write_json_atomic(os.path.join(rd, "meta.json"), {"pid": proc.pid, "session_id": session_id, "started": time.time(),
+                                                         "timeout": TIMEOUT_BLENDER_S if self._blender(scope) else TIMEOUT_S})
         return proc
 
     def _wait_files(self, scope, proc=None, pid=None):
@@ -257,7 +276,7 @@ class ChatManager:
                 meta = json.load(f)
         except (OSError, ValueError):
             pass
-        deadline = (meta.get("started") or time.time()) + TIMEOUT_S
+        deadline = (meta.get("started") or time.time()) + (meta.get("timeout") or TIMEOUT_S)
         rc = None
         if proc is not None:
             try:
@@ -310,7 +329,7 @@ class ChatManager:
                                  "send a new message to carry on or to do something else.", "at": now_iso(), "confirm": None})
             return
         if rc == "timeout":
-            self._append(scope, {"role": "error", "text": "Claude Code timed out after 45 minutes.", "at": now_iso(), "confirm": None})
+            self._append(scope, {"role": "error", "text": "Claude Code ran out of time and was stopped. What it saved stays; send a message to carry on.", "at": now_iso(), "confirm": None})
             return
         data = None
         try:
@@ -357,10 +376,10 @@ class ChatManager:
             prompt = f"{context_line}\n\n{message}"
             system_mode = "file" if os.path.exists(self.system_file) else None
             try:
-                proc = self._launch(scope, self._cmd(prompt, session_id, resume, system_mode), session_id)
+                proc = self._launch(scope, self._cmd(scope, prompt, session_id, resume, system_mode), session_id)
                 rc, out, err = self._wait_files(scope, proc=proc)
                 if system_mode == "file" and rc not in (0, "timeout") and "append-system-prompt-file" in err:
-                    proc = self._launch(scope, self._cmd(prompt, session_id, resume, "inline"), session_id)
+                    proc = self._launch(scope, self._cmd(scope, prompt, session_id, resume, "inline"), session_id)
                     rc, out, err = self._wait_files(scope, proc=proc)
             except OSError as e:
                 self._append(scope, {"role": "error", "text": f"Could not start claude: {e}", "at": now_iso(), "confirm": None})

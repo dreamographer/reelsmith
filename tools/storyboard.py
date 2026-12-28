@@ -71,6 +71,11 @@ def main():
             sys.exit("film styles have no character sheet: the cast is drawn in storyboard/film/")
         os.execv(sys.executable, [sys.executable, str(ENGINE / "tools/film_scenes.py"), a.episode, "--stills"]
                  + (["--scene", str(a.scene)] if a.scene is not None else []))
+    if MODES[style_name]["frames"] == "blender":   # 3D sets rendered in Blender: the note goes into the scene file
+        if a.characters:
+            sys.exit("the blender style has no character sheet: the cast is built in storyboard/blender/cast.py")
+        os.execv(sys.executable, [sys.executable, str(ENGINE / "tools/blender_scenes.py"), a.episode, "--stills"]
+                 + (["--scene", str(a.scene)] if a.scene is not None else []))
     if MODES[style_name]["frames"] == "code":      # drawn in code: no image model, the note goes into the scene code
         if a.characters:
             sys.exit("the code style has no character sheet: figures live in storyboard/code/")

@@ -262,7 +262,7 @@ name the physical effect, never "make it realistic", and add the effects one pas
 - **Check**: `python reel.py blender_scenes <episode> --passes --scene N` (one frame after each pass) and `--sheet` (a frame a second).
   Floats: shadows, dark gaps. Plastic: roughness, textures, relief. Flat: fog, one clear key light. Digital movement: motion blur.
 - **Time**: on the server (Intel laptop graphics) about 2 s a frame for a simple set and more for trees and wide views, at 30
-  frames a second. A 60-second video takes one to three hours, one render at a time; a stopped clip continues where it was. Keep
+  frames a second. A 60-second video takes three to seven hours on the server (28 Dec 2026: 8 s a frame for a close-up of a person, 13 s outdoors), one render at a time; a stopped clip continues where it was. Keep
   `seconds` in `scenes.json` just over the spoken line. The kit thins a heavy model out once (a tree of 2 million
   polygons made every frame six times slower) and refuses a scene above 4 million polygons, all copies counted.
 - On Linux the light under the skin is off: with ray tracing it hangs the server's Intel graphics and every frame comes out black. A render that

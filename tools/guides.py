@@ -89,7 +89,7 @@ GUIDES = {
     },
     "blender": {
         "why": "Adds the realistic 3D art style: sets, objects, light and camera built and rendered in Blender on this computer. No credits. The other styles work without it.",
-        "time": "10 minutes, free; about 2 GB. Needs a graphics chip from the last ten years. A 60-second video takes one to three hours to render on a small computer",
+        "time": "10 minutes, free; about 2 GB. Needs a graphics chip from the last ten years. A 60-second video takes three to seven hours to render on a small computer",
         "steps": [
             "Mac: in Terminal run `brew install --cask blender`. Or download it from [blender.org/download](https://www.blender.org/download/) and drag it to Applications.",
             "Windows: in PowerShell run `winget install BlenderFoundation.Blender.LTS.5.2`, or use the installer from [blender.org/download](https://www.blender.org/download/).",

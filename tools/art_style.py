@@ -176,7 +176,7 @@ INFO = [
               "expression with the story, in a torn-paper collage on a table. Upload the sheet under Characters."},
     {"id": "blender", "label": "Realistic 3D (Blender)", "cost": "0 credits",
      "about": "Real-looking sets, objects, light and camera, built and rendered in Blender: worn surfaces, low sun, fog, "
-              "reflections, and people with real-looking faces who act and show feeling. The video takes one to three hours to render."},
+              "reflections, and people with real-looking faces who act and show feeling. A one-minute video takes three to seven hours to render."},
     {"id": "caricature", "label": "Oil-paint caricature", "cost": "about 1,100 credits",
      "about": "Painterly light, exaggerated characters, more acting in the clips. Everyone stays dignified."},
     {"id": "storybook", "label": "Storybook", "cost": "about 1,100 credits",

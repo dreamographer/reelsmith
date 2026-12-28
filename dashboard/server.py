@@ -488,7 +488,7 @@ def style_brief(style):
                 "then add the passes and look again, and change only the pass that is wrong. If the MCP tools are missing, use python reel.py "
                 "blender_scenes <this episode> --passes --scene <n> instead. Compose for upright: subject large in the middle two thirds, "
                 "nothing important in the bottom 420 px where captions go. People have real-looking faces here, close-ups included: K.person(...) (read tools/blender_kit/people.py) makes a character who can pose, feel, look, talk and walk; one function per character in cast.py, same words and seed in every scene, so the face stays the same. Check faces, hands and cloth in the test frames. scenes.json still needs n, vo, en, sfx, "
-                "seconds (just over the narration line's length: every second costs a minute of rendering or more) and a one-line `prompt`. "
+                "seconds (just over the narration line's length: every second costs four to seven minutes of rendering) and a one-line `prompt`. "
                 "Then run python reel.py storyboard <this episode> --scene <n> for each scene (one at a time: a still takes up to a minute) and python reel.py "
                 "blender_scenes <this episode> --sheet --scene <n>. LOOK at every still and sheet and fix the scene until it reads clearly and looks like a "
                 "photograph before you stop. Do not render the clips.")

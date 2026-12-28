@@ -15,3 +15,11 @@ def oil_lamp(K, loc=(0, 0, 0), dur=10, power=9):
     K.sway(f, "x", 4, 1.3, dur)
     K.lamp((x, y - .12, z + .74), power, 1900, .03, .3, dur)
     return f
+
+
+def traveller(K, loc=(0, 0, 0), rot=0):
+    """The same words and the same seed in every scene: the same man."""
+    cloth = K.material("ochre cloth", (.44, .20, .07), rough=.9, dirt=.3, bump=.3, scale=12)
+    white = K.material("cotton", (.60, .55, .46), rough=.9, dirt=.35, bump=.3, scale=10)
+    return K.person(loc, rot, sex="male", age=66, skin="brown", hair="topknot", beard="long", grey=.85,
+                    clothes=[("wrap", white), ("shawl", cloth)], seed=4, name="traveller")

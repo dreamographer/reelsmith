@@ -247,9 +247,17 @@ name the physical effect, never "make it realistic", and add the effects one pas
   credit needed. A scanned rock beats any rock made in code. Check that a model fits the story's place and time.
 - **One light tells the scene**: one clear key (low sun, flame, window) and a weak fill. Golden hour, puddles and fog are one look,
   not a rule: use what the story's hour and place would have.
-- **People**: a person built in code never looks real up close. Show them from behind, far away, against the light, as a
-  shadow, or by what they touch; tell the rest through places and objects. `K.figure()` is for that, and for carved statues.
-  Never a face in close-up. A story that lives on faces and acting should use another style: say so to the owner.
+- **People have faces** (owner, 28 Dec 2026): show them, close-ups included. `K.person(...)` makes a whole person in Blender from
+  words: sex, age, build, features, skin, hair, beard, clothes and a `seed` for the face (all in `tools/blender_kit/people.py`;
+  `python reel.py blender people` lists poses, feelings and ready-made clothes). They act: `p.act()` poses, `p.feel()` the face,
+  `p.look()`, `p.talk()`, `p.walk()`, `p.reach()`, `p.hold()`, `p.wear()`. Blinks and breath come by themselves.
+  - One function per character in `cast.py`, always with the same words and seed: that keeps the face the same in every scene.
+  - Close-up: `lens=65` to `85`, `focus=p.face`, a soft key from one side (`K.window`), a weaker rim from behind. Never flat light on a face.
+  - Change the feeling with the story, small: strength .3 to .7 reads as real, 1 is for a shout. Eyes move first: give `look` a target.
+  - Cloth from the story's time and place: the cut-to-the-body garments take any material; ready-made modern clothes only for modern stories.
+  - At most three full people in a scene; crowds far off are `K.figure()`. Look at hands and cloth in every test frame and pose around what fails.
+  - The face is invented. Never build a likeness of a real person, living or dead, or name one as the person in the picture; for a historical or holy
+    figure follow the channel's respect rules, and show them from behind or in light where those rules ask for it.
 - **Nothing is ever fully still**: a slow camera, `K.sway()` on trees, lamps and cloth, a flickering flame, moving fog light.
 - **Check**: `python reel.py blender_scenes <episode> --passes --scene N` (one frame after each pass) and `--sheet` (a frame a second).
   Floats: shadows, dark gaps. Plastic: roughness, textures, relief. Flat: fog, one clear key light. Digital movement: motion blur.
@@ -257,4 +265,6 @@ name the physical effect, never "make it realistic", and add the effects one pas
   frames a second. A 60-second video takes one to three hours, one render at a time; a stopped clip continues where it was. Keep
   `seconds` in `scenes.json` just over the spoken line. The kit thins a heavy model out once (a tree of 2 million
   polygons made every frame six times slower) and refuses a scene above 4 million polygons, all copies counted.
+- On Linux the light under the skin is off: with ray tracing it hangs the server's Intel graphics and every frame comes out black. A render that
+  still loses the graphics chip goes on by itself in OpenGL.
 - **Not tested yet** (28 Dec 2026) on a full episode: the example scenes, stills, clips and the live connection were.

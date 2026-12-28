@@ -377,9 +377,14 @@ BONES = [("hip", "belly"), ("belly", "chest"), ("chest", "neck"), ("neck", "nape
          ("hip", "r_leg"), ("r_leg", "r_kne"), ("r_kne", "r_ank"), ("r_ank", "r_toe")]
 
 
+def person(*a, **k):
+    """A whole person with a real-looking face, who can act, feel, look, talk and walk: everything is in people.py."""
+    import people
+    return people.person(*a, **k)
+
+
 def figure(loc=(0, 0, 0), height=1.7, rot=0, mat=None, poses=None, name="figure", skin=None, hair=None, robe=None):
-    """A plain human form with no face, for silhouettes, backs, distance and carved statues. NOT for close-ups: a person
-    made in code never looks real up close (brand/ART-STYLE.md says how to stage people).
+    """A plain human form with no face: carved statues, and crowds far away. Anyone the viewer meets is a person().
     mat: the upper clothes; skin, hair: materials for the head; robe: a cloth wrapped from the waist to the shins.
     poses: [(second, {joint: (x, y, z), …}), …], joints from BODY at height 1.0; joints left out stay standing."""
     names = list(BODY)
@@ -750,7 +755,12 @@ def build(folder, n, dur=10.0, upto=None, samples=32, size=(1080, 1920)):
     for p in sorted(folder.glob("*.py")):                   # cast.py and other shared files, fresh each time
         if not (p.stem[:1] == "s" and p.stem[1:].isdigit()):
             _load(p)
+    people = sys.modules.get("people")
+    if people:
+        people.everyone.clear()
     _load(folder / f"s{n:02d}.py").build(sys.modules[__name__], dur)
+    for p in getattr(sys.modules.get("people"), "everyone", ()):
+        p.finish(dur)                                       # poses, looks and faces become keyframes
     if s.camera is None:
         raise RuntimeError(f"s{n:02d}.py made no camera: call K.camera(...)")
     heavy = sorted(((len(o.data.polygons), o.name) for o in bpy.data.objects if o.type == "MESH"), reverse=True)
@@ -781,4 +791,10 @@ def preview(folder, n, t=None, dur=10.0, upto=None, out=None):
     out = pathlib.Path(out) if out else folder / "check" / f"s{n:02d}-preview.png"
     out.parent.mkdir(parents=True, exist_ok=True)
     shot(dur * 0.4 if t is None else t, out)
+    im = bpy.data.images.load(str(out))
+    dark = max(im.pixels[1::404]) < 0.012
+    bpy.data.images.remove(im)
+    if dark:
+        raise RuntimeError("the picture is all black: no light reaches the set, or the graphics chip stopped (then every later test is "
+                           "black too: use  python reel.py blender_scenes <episode> --stills --scene N,  which recovers by itself)")
     return str(out)

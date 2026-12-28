@@ -65,20 +65,38 @@ def render(folder, n, dur, frames, size=(1080, 1920), samples=32):
         sys.exit(f"no s{n:02d}.py in {folder}: write the scene first (example: brand/examples/blender-scene/)")
     with tempfile.TemporaryDirectory() as td, one_at_a_time():
         job = pathlib.Path(td) / "job.json"
-        job.write_text(json.dumps({"folder": str(folder), "scene": n, "dur": dur, "frames": frames, "size": size, "samples": samples}))
         low = [shutil.which("nice"), "-n", "10"] if shutil.which("nice") else []      # the dashboards stay quick
-        p = subprocess.Popen([*low, prog, "--background", "--factory-startup", *blender.gpu_args(), "--python-exit-code", "1",
-                              "--python", str(KIT / "run.py"), "--", str(job)],
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-        signal.signal(signal.SIGTERM, lambda *_: (p.terminate(), sys.exit("stopped")))      # never leave a Blender behind
-        tail = []
-        for line in p.stdout:
-            if line.startswith("@@ "):
-                print(f"  scene {n}: {line[3:].rstrip()}", flush=True)
-            else:
-                tail = (tail + [line])[-40:]
-        if p.wait() or not all(pathlib.Path(f["out"]).is_file() for f in frames):
+        for gpu in ([blender.gpu_args(), ["--gpu-backend", "opengl"]] if blender.gpu_args() else [[]]):
+            todo = [f for f in frames if not pathlib.Path(f["out"]).is_file()] if gpu == ["--gpu-backend", "opengl"] else frames
+            job.write_text(json.dumps({"folder": str(folder), "scene": n, "dur": dur, "frames": todo, "size": size, "samples": samples}))
+            p = subprocess.Popen([*low, prog, "--background", "--factory-startup", *gpu, "--python-exit-code", "1",
+                                  "--python", str(KIT / "run.py"), "--", str(job)],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+            signal.signal(signal.SIGTERM, lambda *_: (p.terminate(), sys.exit("stopped")))  # never leave a Blender behind
+            tail, lost = [], False
+            for line in p.stdout:
+                if "DEVICE_LOST" in line and not lost:      # the graphics chip gave up: every frame from here on is black
+                    lost = True
+                    p.kill()
+                elif line.startswith("@@ "):
+                    print(f"  scene {n}: {line[3:].rstrip()}", flush=True)
+                else:
+                    tail = (tail + [line])[-40:]
+            code = p.wait()
+            if not lost:
+                break
+            for f in todo:
+                if pathlib.Path(f["out"]).is_file() and _black(f["out"]):
+                    os.remove(f["out"])                     # only black frames this run just wrote
+            print(f"  scene {n}: the graphics chip stopped (scene too heavy for Vulkan), going on with OpenGL, which is slower", flush=True)
+        if code or not all(pathlib.Path(f["out"]).is_file() for f in frames):
             sys.exit("".join(tail) + f"\nBlender could not render scene {n} (see the lines above): fix s{n:02d}.py and run again")
+
+
+def _black(path):
+    from PIL import Image
+    with Image.open(path) as im:
+        return max(hi for _, hi in im.convert("RGB").getextrema()) <= 2
 
 
 def still(folder, n, dur, out):

@@ -170,6 +170,7 @@ def doctor(slug=None):
          "14 more all-code art styles; optional", False),
         ("blender", "Blender", _blender("ready"), "the realistic 3D art style; optional", False),
         ("blender_mcp", "Blender connected to Claude", _blender("mcp_ready"), "lets Claude look at its 3D scenes while it builds them; optional", False),
+        ("blender_people", "People for the Blender style", _blender("people_ready"), "characters with real-looking faces in the 3D style; optional", False),
         ("elevenlabs", "ElevenLabs key", has("ELEVENLABS_API_KEY"), "needed for the narration voice", True),
     ]
     return [_check(*c) for c in checks] + (channel_checks(slug) if slug else [])

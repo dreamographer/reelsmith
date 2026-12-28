@@ -38,7 +38,7 @@ in `~/.ssh/config`), so it can read this repository and nothing else, and can ne
 
 Blender 5.2.6 LTS, the official Linux build from blender.org, is unpacked in `~/.local/opt/` with a link in `~/.local/bin/`
 (no root needed). It renders on the Intel graphics through Vulkan, with no screen. `python reel.py blender fetch` sets up its
-connection to Claude in `vendor/blender-mcp/`; the updater runs that again when `tools/blender.py` changes. To update Blender,
+connection to Claude in `vendor/blender-mcp/` and the human generator in `vendor/mpfb/`; the updater runs that again when `tools/blender.py` changes. To update Blender,
 unpack the newer version next to the old one and move the link.
 
 After changing a unit file in `deploy/`, copy it again and run `sudo systemctl daemon-reload`.

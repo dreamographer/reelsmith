@@ -159,7 +159,8 @@ picture side of its guides; voice, music, sound, captions and mix stay with Reel
 
 For the `blender` style load the `realistic-video` skill first (`.claude/skills/`) and follow the "Realistic 3D" section of
 `brand/ART-STYLE.md`. Only the chat of an episode in this style gets the live Blender (MCP tools `mcp__blender__*`), each run its
-own. `vendor/blender-mcp/` is Blender Lab's code, fetched at a pinned version: never edit it.
+own. Its people have faces (owner, 28 Dec 2026): `K.person(...)` in `tools/blender_kit/people.py`, never a likeness of a real person.
+`vendor/mpfb/` is the human generator behind them. `vendor/blender-mcp/` is Blender Lab's code, fetched at a pinned version: never edit it.
 
 The dashboard shows the Moda styles only while the Moda CLI is installed and logged in. `storyboard` and `clips`
 hand over to the right tool for the style, so the same commands and buttons work for all of them.
@@ -242,6 +243,7 @@ python reel.py script_len <episode>               # length check; must say OK be
 python reel.py storyboard <episode>               # character sheet + missing frames (or code stills)
 python reel.py storyboard <episode> --scene 4 --note "what to change"
 python reel.py clips <episode> [--scene 4]        # clips for the episode's style
+python reel.py blender people                     # poses, feelings and clothes for people in the 3D style
 python reel.py blender find model temple           # free CC0 models, textures, skies; then: blender get model <id>
 python reel.py scene_sfx <episode>                # sound effects from the web, per scenes.json
 python reel.py voices find --gender female --age old   # search ElevenLabs voices (free); voices cast | fill <episode>

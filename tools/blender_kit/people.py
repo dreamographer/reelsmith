@@ -663,6 +663,9 @@ class Person:
             return
         keep, thick = (3, 1.7) if size < .17 else (2, 1.4)
         for o in self.objs:
+            for m in o.modifiers:                           # the finest smoothing shows only in a close-up and costs 0.7 GB for two
+                if m.type == "SUBSURF" and o.get("part") != "eyes" and o.get("garment") not in ("shawl", "veil"):
+                    m.show_render = False
             if o.type != "CURVES":
                 continue
             o.visible_shadow = False

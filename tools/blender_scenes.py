@@ -81,10 +81,10 @@ def render(folder, n, dur, frames, size=(1080, 1920), samples=32):
                         done.discard(todo.index(f))
                 gpus = gpus[1:]
                 print(f"  scene {n}: the graphics chip stopped (scene too heavy for Vulkan), going on with OpenGL, which is slower", flush=True)
-            elif code in (-9, 137) and not lost and (killed < 2 or made):
+            elif code in (-9, 137) and not lost and (killed < 8 or made):  # other programs come and go: wait longer each time
                 killed = 0 if made else killed + 1
                 print(f"  scene {n}: Blender was stopped by the system, most likely out of memory: trying again", flush=True)
-                time.sleep(20)
+                time.sleep(20 + 30 * killed)
             elif code == 75:                                # stepped aside for a preview or a still
                 time.sleep(3)
             elif code or len(done) < len(todo):

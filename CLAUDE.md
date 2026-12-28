@@ -41,7 +41,7 @@ Inside `channels/<slug>/`:
 |---|---|
 | `channel.json` | name, handle, language, niche, dashboard port, `setup` (`draft` or `ready`) |
 | `CHANNEL.md` | the channel's identity and rules |
-| `settings.json` | voice, schedule (`runner`, `publish`), caption font. The dashboard writes it |
+| `settings.json` | voice (`use_default_voice` false = default voice off), schedule (`runner`, `publish`), caption font. The dashboard writes it |
 | `.env` | this channel's keys (Instagram, Telegram). **Never read, print, search or copy it** |
 | `brand/` | the channel's own: `faces/<NAME>/` (face sets for the `facecut` style, `tools/faces.py`), `music/` (beds, `library.json`), `voices.json` (the cast: character voices by role), `sounds/`, `endcredit/`, `STORYTELLING.md`, `examples/`, `picture.json` (world, picture rules, people: added to every image and clip prompt), `endcard.json` (title, follow line, handle); `fonts/` adds to the shared fonts |
 | `topics/` | `candidates.json`, `shortlist.json`, `calendar.json`, `LEARNINGS.json` |
@@ -58,7 +58,7 @@ Inside an episode:
 | `research/RESEARCH.md` | facts, each with its sources; conflicts between versions |
 | `SCRIPT.md` | scene table: number, time, narration, English, picture, fact references |
 | `vo.txt` | the narration as voiced, one line per scene, with `[audio tags]`; `@NAME:` starts a character's line |
-| `voices.json` | each `@NAME:` → a cast role of the channel (`brand/voices.json`) or an ElevenLabs voice id (`python reel.py voices`) |
+| `voices.json` | each `@NAME:` → a cast role of the channel (`brand/voices.json`) or an ElevenLabs voice id (`python reel.py voices`); `NARRATOR` → the narrator when the channel's default voice is off |
 | `caption.txt`, `first-comment.txt` | the post text and the sources comment |
 | `auto-reply.json` | optional: keyword, public replies and the resource message; sent by `tools/ig_comments.py` when the channel's comment replies are on (docs/PRODUCTION.md) |
 | `comments.json` | written by `tools/ig_comments.py`: which keyword comments were answered and messaged. Do not edit |

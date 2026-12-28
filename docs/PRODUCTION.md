@@ -22,6 +22,14 @@ from the repository root.
   channel's language: ElevenLabs speaks the narration's language with any voice (owner, 12 Dec 2026); ones verified
   in it come first. Prefer the owner's approved cast voices; a new one stays unapproved until the owner listens on
   the Voice and build tab. Then `python reel.py voices fill <episode>` must list a voice for every name.
+- **Narrator without a default voice** (owner, 28 Dec 2026). The switch on the Voice and build tab (`settings.json` →
+  `use_default_voice`) turns the channel's default voice off. Then choose the narrator for each story while writing it:
+  an approved cast voice that suits it, else one from `voices find`, saved with
+  `python reel.py voices narrator <episode> <ROLE or voice id>`. With none chosen, the recording step takes an approved
+  cast voice (episodes take turns), then a Voice Library search. A voice the owner set for the episode always wins.
+- **A voice that is not available** (deleted, no access, not on the plan) does not stop the recording: the next fitting
+  voice, same gender where known, reads those lines. The log and the Voice panel say which voice was swapped; tell the
+  owner. Credits, key and rate-limit errors still stop it.
 - `SCRIPT.md`: the scene table for the owner (number, time, narration, English, picture, fact references).
 - `caption.txt` and `first-comment.txt` (sources; say the art is AI-made when it is). Sources, the AI note and
   credits go in the first comment, unless the channel keeps them in the caption (`settings.json` → `post.sources:

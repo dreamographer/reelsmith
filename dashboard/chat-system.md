@@ -43,6 +43,7 @@ production keep what they have unless the owner asks. Where things live:
 | end card (title, follow line, handle) | `brand/endcard.json` → `title`, `line`, `handle` |
 | music bed, sound effects, fonts | this channel's `brand/music/` (`python reel.py music find / add / list / use`), `brand/sounds/`, `brand/fonts/` (real recordings under CC0 / CC BY / public domain only; never another channel's, never generated). Default web search words for new beds: `channel.json` → `music_query` |
 | narration voice | `settings.json` → `voice` (`id`, `name`); a voice take costs credits, so test lines need a confirm |
+| default voice on/off | `settings.json` → `use_default_voice` (`false` = never the channel default; each story gets an approved cast voice or one found on ElevenLabs, chosen with `python reel.py voices narrator <episode> <ROLE or voice id>`) |
 | character voices (who plays old women, young men, a recurring character) | `brand/voices.json`, the cast: `python reel.py voices find …` (free search, any language) and `voices cast set ROLE <id> --for "..."`; never another channel's cast |
 | runner on/off, runner time, how many open episodes, produce automatically | `settings.json` → `runner` (`enabled`, `time` "HH:MM", `max_open`, `auto_produce`) |
 | channel name, handle, language, niche | `channel.json` (`name`, `handle`, `language`, `language_code`, `niche`); never `port`, `setup` or `created_at` |

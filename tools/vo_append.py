@@ -14,6 +14,7 @@ from _paths import CHANNEL as ROOT, ENGINE, PY, brand, exe, load_env, thumb, tra
 load_env()  # before the SDK import: it reads ELEVENLABS_API_KEY at import time
 
 from elevenlabs import ElevenLabs, VoiceSettings  # noqa: E402
+from vo_elevenlabs import words_from_alignment  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("episode")
@@ -35,11 +36,7 @@ r = ElevenLabs().text_to_speech.convert_with_timestamps(
     voice_settings=VoiceSettings(stability=meta["stability"], similarity_boost=0.75), output_format="mp3_44100_128")
 (au / "cta.mp3").write_bytes(base64.b64decode(r.audio_base_64))
 
-# reuse the word grouping from the main VO tool
-src = (ENGINE / "tools/vo_elevenlabs.py").read_text()
-ns = {}
-exec(src[src.index("def words_from_alignment"):src.index("def main")], ns)
-cta_words = ns["words_from_alignment"](r.normalized_alignment or r.alignment)
+cta_words = words_from_alignment(r.normalized_alignment or r.alignment)
 
 main_len = float(subprocess.run([exe("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(au / "vo-main.mp3")],
                                 capture_output=True, text=True, check=True).stdout)

@@ -7,6 +7,7 @@ usage: python reel.py voices find [--gender female] [--age young|middle_aged|old
        python reel.py voices cast set <ROLE> <voice_id> --for "who this voice plays"
        python reel.py voices cast remove <ROLE>
        python reel.py voices fill <episode>                 map every @NAME: in vo.txt to a voice (writes voices.json)
+       python reel.py voices narrator <episode> [<ROLE|voice_id>]   who narrates; with a value, choose it for this episode
 
 Searching and listing are free: no speech is generated, no credits are spent. The preview link is ElevenLabs' own
 sample, usually English.
@@ -24,6 +25,11 @@ approved after listening (dashboard, Voice and build tab); Claude adds voices wi
 An episode's voices.json maps each character to a cast role or a voice id:  {"SREEJITH": "YOUNG_MAN", "AMMA": "OLD_WOMAN"}
 tools/vo_elevenlabs.py reads a role through the cast; a character with no entry whose name is a cast role (ALLO) uses
 that role's voice; anything else falls back to the narrator.
+
+Narrator (owner, 28 Dec 2026): settings.json "use_default_voice" false switches the channel's default voice off. The
+narrator is then the episode's own voice (status.json), else "NARRATOR" in the episode's voices.json (a cast role or a
+voice id), else one is chosen when the voice is recorded: an approved cast voice, then a Voice Library search.
+candidates() lists the voices to try, best first; it also serves when a voice turns out to be unavailable.
 
 Library voices with their own price per character are left out (they bill more than the plan). On the Free plan
 ElevenLabs refuses library voices in speech; paid plans use them directly by id.
@@ -165,6 +171,134 @@ def resolve(ep, cast=None):
     return out
 
 
+BUILTIN_VOICE = "pNInz6obpgDQGcFmaJgB"   # used only while the default voice is on and the channel has none
+
+
+def read_obj(p):
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def use_default():
+    """False when the owner switched the channel's default voice off."""
+    return read_obj(ROOT / "settings.json").get("use_default_voice") is not False
+
+
+def default_voice():
+    return (read_obj(ROOT / "settings.json").get("voice") or {}).get("id") or BUILTIN_VOICE
+
+
+def story_narrator(ep, cast=None):
+    """The NARRATOR entry of the episode's voices.json as (voice id, role), or (None, None)."""
+    cast = read_cast() if cast is None else cast
+    val = str({k.upper(): v for k, v in read_obj(ep / "voices.json").items()}.get("NARRATOR") or "")
+    if val.upper() in cast:
+        return cast[val.upper()]["id"], val.upper()
+    return (val, None) if ID_RE.match(val) else (None, None)
+
+
+def narrator(ep):
+    """{"id", "name", "source"}: source is episode, channel, story (voices.json) or auto (chosen when recording; id None)."""
+    st = read_obj(ep / "status.json").get("voice") or {}
+    if st.get("id"):
+        return {"id": st["id"], "name": st.get("name"), "source": "episode"}
+    if use_default():
+        cv = read_obj(ROOT / "settings.json").get("voice") or {}
+        return {"id": default_voice(), "name": cv.get("name") if cv.get("id") else None, "source": "channel"}
+    cast = read_cast()
+    vid, role = story_narrator(ep, cast)
+    if vid:
+        return {"id": vid, "name": cast[role].get("name") if role else None, "source": "story"}
+    return {"id": None, "name": None, "source": "auto"}
+
+
+def set_episode_voice(ep, name, value):
+    """Point a character (or NARRATOR) of this episode at a cast role or a voice id."""
+    m = {k.upper(): v for k, v in read_obj(ep / "voices.json").items()}
+    m[name.upper()] = value
+    (ep / "voices.json").write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def traits(vid, role=None, cast=None):
+    """Gender and age of a voice, so its replacement fits: cast labels, then ElevenLabs, then the role's name."""
+    cast = read_cast() if cast is None else cast
+    lab = next((v.get("labels") or {} for v in cast.values() if v["id"] == vid), {})
+    if not lab.get("gender") and vid:
+        try:
+            lab = (lookup(vid) or {}).get("labels") or {}
+        except Exception as e:  # a voice that is gone often cannot be looked up either
+            print(f"could not look up voice {vid}: {type(e).__name__}", file=sys.stderr)
+    out = {k: str(lab[k]).lower().replace(" ", "_").replace("-", "_") for k in ("gender", "age") if lab.get(k)}
+    words = set(re.split(r"[^A-Z]+", (role or "").upper()))
+    if "gender" not in out:
+        if words & {"WOMAN", "GIRL", "MOTHER", "GRANDMOTHER", "LADY", "QUEEN", "FEMALE"}:
+            out["gender"] = "female"
+        elif words & {"MAN", "BOY", "FATHER", "GRANDFATHER", "KING", "MALE"}:
+            out["gender"] = "male"
+    return out
+
+
+def candidates(ep, who=None, like=None, exclude=()):
+    """Voices to try for the narrator (who None) or a character, best first: {"id", "name", "role", "from"}.
+
+    Order: the story's chosen narrator, the channel default (only while it is on), approved cast voices, the Voice
+    Library, this account's own voices. `like` = gender/age to match. Lazy: a search runs only when it is reached."""
+    like, cast, seen = like or {}, read_cast(), set(exclude)
+    if not use_default():
+        seen |= {default_voice(), BUILTIN_VOICE}
+
+    def fits(labels):
+        return not like.get("gender") or (labels.get("gender") or "").lower() == like["gender"]
+
+    def fresh(rows, n=3):
+        for r in rows:
+            if n and r["id"] not in seen:
+                seen.add(r["id"])
+                n -= 1
+                yield r
+
+    if who is None:
+        if use_default():
+            yield from fresh([{"id": default_voice(), "name": "channel default", "role": None, "from": "channel default"}])
+        else:
+            vid, role = story_narrator(ep, cast)
+            if vid:
+                yield from fresh([{"id": vid, "name": cast[role].get("name") if role else None, "role": role, "from": "story"}])
+    ok = [{"id": v["id"], "name": v.get("name"), "role": k, "from": "approved cast", "labels": v.get("labels") or {}}
+          for k, v in cast.items() if v.get("approved") and fits(v.get("labels") or {})]
+    num = re.match(r"e(\d+)", ep.name)
+    turn = int(num.group(1)) % len(ok) if ok and num else 0
+    ok = ok[turn:] + ok[:turn]                      # episodes take turns between the approved voices
+    if who is None:
+        ok.sort(key=lambda r: not r["role"].startswith("NARRATOR"))
+    elif like.get("age"):
+        ok.sort(key=lambda r: (r["labels"].get("age") or "").lower() != like["age"])
+    yield from fresh(ok, len(ok))
+
+    lang, g, age = channel_info().get("language_code"), like.get("gender"), like.get("age")
+    use = "narrative_story" if who is None else None
+    tried = []
+    for q in ((lang, age, use), (None, age, use), (lang, None, None), (None, None, None)):
+        if q in tried:
+            continue
+        tried.append(q)
+        try:
+            rows = find(argparse.Namespace(n=15, gender=g, age=q[1], accent=None, lang=q[0], words=None, use=q[2]))
+        except Exception as e:
+            print(f"voice search failed: {type(e).__name__}", file=sys.stderr)
+            break
+        yield from fresh([{"id": r["id"], "name": r["name"], "role": None, "from": "Voice Library"} for r in rows])
+    try:
+        rows = [r for r in mine(None) if fits(r)]
+    except Exception as e:
+        print(f"could not list this account's voices: {type(e).__name__}", file=sys.stderr)
+        rows = []
+    yield from fresh([{"id": r["id"], "name": r["name"], "role": None, "from": "this account"} for r in rows])
+
+
 def show(rows, as_json):
     if as_json:
         print(json.dumps(rows, ensure_ascii=False))
@@ -179,7 +313,7 @@ def show(rows, as_json):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["find", "mine", "cast", "fill"])
+    ap.add_argument("cmd", choices=["find", "mine", "cast", "fill", "narrator"])
     ap.add_argument("args", nargs="*")
     ap.add_argument("--gender")
     ap.add_argument("--age")
@@ -196,6 +330,25 @@ def main():
         return
     if a.cmd == "mine":
         show(mine(a.words), a.json)
+        return
+    if a.cmd == "narrator":
+        if len(a.args) not in (1, 2):
+            sys.exit("usage: voices narrator <episode> [<ROLE|voice_id>]")
+        ep = episode(a.args[0])
+        if len(a.args) == 2:
+            val = a.args[1].upper() if a.args[1].upper() in read_cast() else a.args[1]
+            if val not in read_cast() and not (ID_RE.match(val) and lookup(val)):
+                sys.exit(f"{a.args[1]} is not a cast role, nor a voice in this account or the Voice Library")
+            set_episode_voice(ep, "NARRATOR", val)
+        r = narrator(ep)
+        if a.json:
+            print(json.dumps(r, ensure_ascii=False))
+        else:
+            print(f"{ep.name}: narrator " + (f"{r['id']} {r['name'] or ''} ({r['source']})" if r["id"] else
+                                             "not chosen yet: picked when the voice is recorded"))
+        if len(a.args) == 2 and r["source"] != "story":
+            print(f"note: the {r['source']} voice is used instead; the choice counts when the default voice is off and "
+                  "the owner set no voice for this episode")
         return
     if a.cmd == "fill":
         if not a.args:

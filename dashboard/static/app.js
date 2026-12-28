@@ -1984,13 +1984,21 @@
     const vw = d.voiced_with;
     const chk = state.voiceCheck && state.voiceCheck.ep === d.id ? state.voiceCheck : null;
     const credits = d.vo_chars ? " (about " + d.vo_chars.toLocaleString() + " ElevenLabs credits)" : "";
+    const defOn = d.use_default_voice !== false;
+    const swap = (d.voice_replaced || []).find((x) => vw && x.to === vw && x.from && (x.who || []).includes(null));
+    const swapped = swap && swap.from === v.id;
     let h = "<section class=\"panel\" id=\"voice-panel\"><h2>Voice</h2>" +
-      "<p class=\"small\">Using <b>" + esc(v.name || v.id || "?") + "</b> <code>" + esc(v.id || "") + "</code> · " +
-      (v.source === "episode" ? "set for this episode" : "channel default") + " · Malayalam</p>" +
+      "<label class=\"small\"><input type=\"checkbox\" id=\"voice-default-on\"" + (defOn ? " checked" : "") + "> Use the channel's default voice (all episodes of this channel)</label>" +
+      (defOn ? "" : "<p class=\"muted small\">Off: each video gets a voice that suits it, from the approved voices in the cast, or found on ElevenLabs when none is available.</p>") +
+      (v.id ? "<p class=\"small\">Using <b>" + esc(v.name || v.id) + "</b> <code>" + esc(v.id) + "</code> · " +
+        ({ episode: "set for this episode", story: "chosen for this story" }[v.source] || "channel default") + "</p>"
+        : "<p class=\"small\">No voice chosen yet: one is picked when the voiceover is recorded.</p>") +
       (d.voice_en && d.voice_en.id ? "<p class=\"small muted\">English lines: <b>" + esc(d.voice_en.name || "") + "</b> <code>" + esc(d.voice_en.id) + "</code></p>" : "");
-    if (vw && vw !== v.id) {
+    if (swapped) {
+      h += "<div class=\"warn-box small\">This voice was not available, so the voiceover was recorded with <b>" + esc(swap.name || vw) + "</b> <code>" + esc(vw) + "</code> instead. ElevenLabs said: " + esc(swap.why || "") + "</div>";
+    } else if (vw && v.id && vw !== v.id) {
       h += "<div class=\"warn-box small\">The current voiceover was recorded with <code>" + esc(vw) + "</code>. Re-record it to use this voice" + esc(credits) + ".<div class=\"btn-row\" style=\"margin-top:8px\"><button class=\"btn btn-gold\" type=\"button\" id=\"voice-rerecord\">Re-record voice…</button></div></div>";
-    } else if (!vw) {
+    } else if (!vw && v.id) {
       h += "<p class=\"muted small\">This voice is used when the voiceover is recorded.</p>";
     }
     h += "<label class=\"small muted\" for=\"voice-id\">Paste an ElevenLabs voice ID (from the voice's page or the Voice Library)</label>" +
@@ -2008,7 +2016,7 @@
           : "") +
         "<div class=\"btn-row\"><button class=\"btn btn-green\" type=\"button\" data-voice-use=\"episode\">Use for this episode</button><button class=\"btn\" type=\"button\" data-voice-use=\"channel\">Make channel default</button><button class=\"btn btn-ghost\" type=\"button\" data-voice-use=\"english\">Use for English lines</button></div></div>";
     }
-    if (v.source === "episode") h += "<div class=\"btn-row\" style=\"margin-top:10px\"><button class=\"btn btn-ghost btn-small\" type=\"button\" id=\"voice-reset\">Use the channel default instead</button></div>";
+    if (v.source === "episode") h += "<div class=\"btn-row\" style=\"margin-top:10px\"><button class=\"btn btn-ghost btn-small\" type=\"button\" id=\"voice-reset\">" + (defOn ? "Use the channel default instead" : "Clear this episode's voice") + "</button></div>";
     return h + "</section>";
   }
   function bindVoicePanel(el, d) {
@@ -2022,6 +2030,12 @@
       redraw();
     };
     $("#voice-check", el).onclick = check;
+    const def = $("#voice-default-on", el);
+    def.onchange = async () => {
+      def.disabled = true;
+      try { await POST("/api/settings", { use_default_voice: def.checked }); await afterStatusChange(def.checked ? "Channel default voice is on." : "Channel default voice is off."); }
+      catch (e) { toast(e.message); def.checked = !def.checked; def.disabled = false; }
+    };
     $("#voice-id", el).onkeydown = (ev) => { if (ev.key === "Enter") check(); };
     const add = $("#voice-add", el);
     if (add) add.onclick = async () => {
@@ -2038,13 +2052,13 @@
           else if (b.dataset.voiceUse === "english") await POST("/api/settings", { voice_id: id, lang: "en" });
           else await POST("/api/episode/" + encodeURIComponent(d.id) + "/voice", { voice_id: id });
           state.voiceCheck = null;
-          await afterStatusChange(b.dataset.voiceUse === "channel" ? "Channel default voice updated." : b.dataset.voiceUse === "english" ? "English voice updated." : "Voice set for this episode.");
+          await afterStatusChange(b.dataset.voiceUse === "channel" ? (d.use_default_voice === false ? "Saved, but the default voice is switched off." : "Channel default voice updated.") : b.dataset.voiceUse === "english" ? "English voice updated." : "Voice set for this episode.");
         } catch (e) { toast(e.message); b.disabled = false; }
       };
     });
     const reset = $("#voice-reset", el);
     if (reset) reset.onclick = async () => {
-      try { await POST("/api/episode/" + encodeURIComponent(d.id) + "/voice", { voice_id: null }); await afterStatusChange("Back to the channel default voice."); }
+      try { await POST("/api/episode/" + encodeURIComponent(d.id) + "/voice", { voice_id: null }); await afterStatusChange(d.use_default_voice === false ? "Episode voice cleared." : "Back to the channel default voice."); }
       catch (e) { toast(e.message); }
     };
     const rr = $("#voice-rerecord", el);

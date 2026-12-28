@@ -570,12 +570,14 @@ def voice_info(vid, fresh=False):
     return VOICE_CACHE[vid]
 
 
-def effective_voice(ep_id, st):
-    ev = (st.get("voice") or {})
-    if ev.get("id"):
-        return {"id": ev["id"], "name": ev.get("name"), "source": "episode"}
-    cv = load_settings()["voice"]
-    return {"id": cv["id"], "name": cv.get("name"), "source": "channel"}
+def effective_voice(ep_id):
+    """The narrator this episode gets (tools/voices.py): its own, the channel default, the story's, or chosen when recording."""
+    import pathlib
+    import voices as cast_tool
+    v = cast_tool.narrator(pathlib.Path(ROOT) / ep_id)
+    if v["source"] == "channel" and not v["name"]:
+        v["name"] = load_settings()["voice"].get("name")
+    return v
 
 
 def voiced_with(ep_id):
@@ -659,7 +661,9 @@ def episode_detail(ep_id):
             "final_video": media_url(os.path.join(d, fv)) if fv else None,
             "post_kit": {"exists": os.path.isfile(os.path.join(kit, "reel.mp4")),
                          "dir_url": media_url(kit) + "/", "files": kit_files},
-            "voice": effective_voice(ep_id, x["status"]), "voiced_with": voiced_with(ep_id),
+            "voice": effective_voice(ep_id), "voiced_with": voiced_with(ep_id),
+            "use_default_voice": load_settings().get("use_default_voice") is not False,
+            "voice_replaced": (read_json(os.path.join(d, "data", "vo-meta.json"), {}) or {}).get("replaced") or [],
             "voice_en": load_settings().get("voice_en"),
             "speakers": episode_speakers(ep_id),
             "cast": read_json(cast_file(), {}) or {}, "language_code": channel_info().get("language_code"),
@@ -1343,6 +1347,13 @@ class Handler(BaseHTTPRequestHandler):
                 return load_settings()
             if P and (body.get("runner") is not None or body.get("publish") is not None):
                 return save_schedule(body)
+            if P and "use_default_voice" in body:       # owner, 28 Dec 2026: off = never the channel default voice
+                if not isinstance(body["use_default_voice"], bool):
+                    raise ApiError(400, "use_default_voice must be true or false")
+                data = read_json(os.path.join(ROOT, "settings.json"), {}) or {}
+                data["use_default_voice"] = body["use_default_voice"]
+                write_json_atomic(os.path.join(ROOT, "settings.json"), data)
+                return load_settings()
             if P:
                 vid = str(body.get("voice_id") or "").strip()
                 key = "voice_en" if body.get("lang") == "en" else "voice"
@@ -1772,6 +1783,8 @@ RUNNER_PROMPT = ("Daily runner: produce the storyboard for this picked topic. Fi
     "a character's own line starts with @NAME: and voices.json maps every name to a fitting voice from this channel's cast "
     "(`python reel.py voices cast`; none fits: `voices find` with gender/age/words, any language, then `voices cast set`), "
     "and `python reel.py voices fill <episode id>` must give every name a voice. "
+    "When this channel's settings.json has \"use_default_voice\": false, also choose the narrator for this story: an approved "
+    "cast voice that suits it, else one from `voices find`, set with `python reel.py voices narrator <episode id> <ROLE or voice id>`. "
     "`python reel.py script_len <episode id>` must say OK. Write storyboard/scenes.json (n, vo, en, motion, prompt, and sfx: "
     "the real sounds each frame implies, see tools/scene_sfx.py) and storyboard/characters.txt, research/RESEARCH.md, SCRIPT.md, "
     "storyboard/music.json (the music bed: run `python reel.py music list` and write {\"bed\": \"<name>\"} if one of this "

@@ -182,6 +182,9 @@ def grow(name, cage, h, density, inside, length, comb, tree, points=8, radius=.0
                     need = hold * min(1, k / 2)
                     if out < need:
                         q = hit + hn * need
+                        if name == "hair" and hn.z > .45 and q.z < h.chin[2]:
+                            line += [q.copy()] * (points - len(line))       # it ends lying on the shoulder, never sticks out
+                            break
                 line.append(q.copy())
             if name == "hair" and any(x.z < h.chin[2] and abs(x.x) < h.lip_w * 2.2 and x.y < h.c.y - .02 for x in line):
                 continue                                    # none under the chin: it reads as a beard

@@ -261,6 +261,8 @@ name the physical effect, never "make it realistic", and add the effects one pas
 - **Nothing is ever fully still**: a slow camera, `K.sway()` on trees, lamps and cloth, a flickering flame, moving fog light.
 - **Check**: `python reel.py blender_scenes <episode> --passes --scene N` (one frame after each pass) and `--sheet` (a frame a second).
   Floats: shadows, dark gaps. Plastic: roughness, textures, relief. Flat: fog, one clear key light. Digital movement: motion blur.
+- **Memory**: the server has room for one Blender with two people in it (about 5 GB). Previews, stills and clips take turns by themselves
+  (`tools/blender_kit/turn.py`); never start Blender in another way, and never run two of these commands at once.
 - **Time**: on the server (Intel laptop graphics) about 2 s a frame for a simple set and more for trees and wide views, at 30
   frames a second. A 60-second video takes three to seven hours on the server (28 Dec 2026: 8 s a frame for a close-up of a person, 13 s outdoors), one render at a time; a stopped clip continues where it was. Keep
   `seconds` in `scenes.json` just over the spoken line. The kit thins a heavy model out once (a tree of 2 million

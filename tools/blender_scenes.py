@@ -16,7 +16,6 @@ twice as slow). A stopped or crashed clip continues from its last frame. One Ble
 On a re-render the old still goes to storyboard/old/ and the old clip to the channel's .trash/.
 """
 import argparse
-import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -31,29 +30,14 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import blender  # noqa: E402
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "blender_kit"))
+import turn  # noqa: E402
 from _paths import CHANNEL as ROOT, ENGINE, exe, thumb, trash  # noqa: E402
 
 FPS = 30
 HEIGHT = int(os.environ.get("REEL_BLENDER_HEIGHT", "1280"))
 KIT = ENGINE / "tools" / "blender_kit"
-
-
-@contextlib.contextmanager
-def one_at_a_time():
-    """Two renders at once would run the server out of memory: the second waits for the first."""
-    try:
-        import fcntl
-    except ImportError:                                     # Windows: no lock
-        yield
-        return
-    (ENGINE / ".cache").mkdir(exist_ok=True)
-    with open(ENGINE / ".cache" / "blender.lock", "w") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            print("another Blender render is running: waiting for it…", flush=True)
-            fcntl.flock(f, fcntl.LOCK_EX)
-        yield
 
 
 def render(folder, n, dur, frames, size=(1080, 1920), samples=32):
@@ -63,34 +47,50 @@ def render(folder, n, dur, frames, size=(1080, 1920), samples=32):
         sys.exit("Blender is not installed (the home page check list has the steps)")
     if not (folder / f"s{n:02d}.py").is_file():
         sys.exit(f"no s{n:02d}.py in {folder}: write the scene first (example: brand/examples/blender-scene/)")
-    with tempfile.TemporaryDirectory() as td, one_at_a_time():
+    short = len(frames) <= 24                               # stills and sheets; a clip steps aside for these
+    gpus = [blender.gpu_args(), ["--gpu-backend", "opengl"]] if blender.gpu_args() else [[]]
+    low = [shutil.which("nice"), "-n", "10"] if shutil.which("nice") else []      # the dashboards stay quick
+    todo, killed = frames, 0
+    with tempfile.TemporaryDirectory() as td:
         job = pathlib.Path(td) / "job.json"
-        low = [shutil.which("nice"), "-n", "10"] if shutil.which("nice") else []      # the dashboards stay quick
-        for gpu in ([blender.gpu_args(), ["--gpu-backend", "opengl"]] if blender.gpu_args() else [[]]):
-            todo = [f for f in frames if not pathlib.Path(f["out"]).is_file()] if gpu == ["--gpu-backend", "opengl"] else frames
-            job.write_text(json.dumps({"folder": str(folder), "scene": n, "dur": dur, "frames": todo, "size": size, "samples": samples}))
-            p = subprocess.Popen([*low, prog, "--background", "--factory-startup", *gpu, "--python-exit-code", "1",
-                                  "--python", str(KIT / "run.py"), "--", str(job)],
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-            signal.signal(signal.SIGTERM, lambda *_: (p.terminate(), sys.exit("stopped")))  # never leave a Blender behind
-            tail, lost = [], False
-            for line in p.stdout:
-                if "DEVICE_LOST" in line and not lost:      # the graphics chip gave up: every frame from here on is black
-                    lost = True
-                    p.kill()
-                elif line.startswith("@@ "):
-                    print(f"  scene {n}: {line[3:].rstrip()}", flush=True)
-                else:
-                    tail = (tail + [line])[-40:]
-            code = p.wait()
-            if not lost:
-                break
-            for f in todo:
-                if pathlib.Path(f["out"]).is_file() and _black(f["out"]):
-                    os.remove(f["out"])                     # only black frames this run just wrote
-            print(f"  scene {n}: the graphics chip stopped (scene too heavy for Vulkan), going on with OpenGL, which is slower", flush=True)
-        if code or not all(pathlib.Path(f["out"]).is_file() for f in frames):
-            sys.exit("".join(tail) + f"\nBlender could not render scene {n} (see the lines above): fix s{n:02d}.py and run again")
+        while todo:
+            job.write_text(json.dumps({"folder": str(folder), "scene": n, "dur": dur, "frames": todo, "size": size, "samples": samples,
+                                       "short": short}))
+            with turn.turn(short):
+                p = subprocess.Popen(blender.contained([*low, prog, "--background", "--factory-startup", *gpus[0], "--python-exit-code", "1",
+                                                        "--python", str(KIT / "run.py"), "--", str(job)]),
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+                signal.signal(signal.SIGTERM, lambda *_: (p.terminate(), sys.exit("stopped")))  # never leave a Blender behind
+                tail, lost, done = [], False, set()
+                for line in p.stdout:
+                    if "DEVICE_LOST" in line and not lost:  # the graphics chip gave up: every frame from here on is black
+                        lost = True
+                        p.kill()
+                    elif line.startswith("@@ done "):
+                        done.add(int(line.split()[2]))
+                    elif line.startswith("@@ "):
+                        print(f"  scene {n}: {line[3:].rstrip()}", flush=True)
+                    else:
+                        tail = (tail + [line])[-40:]
+                code = p.wait()
+            made = [f for i, f in enumerate(todo) if i in done]
+            if lost and len(gpus) > 1:
+                for f in made:
+                    if _black(f["out"]):
+                        os.remove(f["out"])                 # only black frames this run just wrote
+                        done.discard(todo.index(f))
+                gpus = gpus[1:]
+                print(f"  scene {n}: the graphics chip stopped (scene too heavy for Vulkan), going on with OpenGL, which is slower", flush=True)
+            elif code in (-9, 137) and not lost and (killed < 2 or made):
+                killed = 0 if made else killed + 1
+                print(f"  scene {n}: Blender was stopped by the system, most likely out of memory: trying again", flush=True)
+                time.sleep(20)
+            elif code == 75:                                # stepped aside for a preview or a still
+                time.sleep(3)
+            elif code or len(done) < len(todo):
+                sys.exit("".join(tail) + f"\nBlender could not render scene {n} (see the lines above" + ("; it ran out of memory: fewer people "
+                         "or lighter models" if code in (-9, 137) else "") + f"): fix s{n:02d}.py and run again")
+            todo = [f for i, f in enumerate(todo) if i not in done]
 
 
 def _black(path):

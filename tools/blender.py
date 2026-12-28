@@ -76,6 +76,22 @@ def gpu_args():
     return []
 
 
+def contained(cmd):
+    """Linux: Blender in a unit of its own and first in line when memory runs out. Inside the reelsmith service, a Blender
+    killed for memory makes systemd stop the whole service: dashboards, Claude's run and all (28 Dec 2026)."""
+    if not sys.platform.startswith("linux"):
+        return cmd
+    if shutil.which("choom"):
+        cmd = [shutil.which("choom"), "-n", "900", "--", *cmd]
+    run = f"/run/user/{os.getuid()}"
+    if shutil.which("systemd-run") and os.path.exists(run + "/bus"):
+        os.environ.setdefault("XDG_RUNTIME_DIR", run)
+        scope = [shutil.which("systemd-run"), "--user", "--scope", "--quiet", "--collect", "--"]
+        if subprocess.run([*scope, "true"], capture_output=True).returncode == 0:
+            cmd = [*scope, *cmd]
+    return cmd
+
+
 def ready():
     return blender() is not None
 
@@ -231,7 +247,7 @@ def mcp():
     signal.signal(signal.SIGINT, stop)
     try:
         with open(log, "w") as f:
-            kids.append(subprocess.Popen([blender(), "--background", *gpu_args(), "--online-mode", "--command", "blender_mcp", "--host", "127.0.0.1", "--port", str(port)],
+            kids.append(subprocess.Popen(contained([blender(), "--background", *gpu_args(), "--online-mode", "--command", "blender_mcp", "--host", "127.0.0.1", "--port", str(port)]),
                                          cwd=ENGINE, env=_env(), stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT))
         for _ in range(60):                                 # (--online-mode: the add-on refuses its local port without it)
             with socket.socket() as c:

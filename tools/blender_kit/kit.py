@@ -676,6 +676,7 @@ def _apply_finish(samples):
     r, e = s.render, s.eevee
     r.engine = "BLENDER_EEVEE"
     e.taa_render_samples = samples
+    e.shadow_resolution_scale = 0.35                        # looks the same and renders a third faster
     e.use_raytracing = on("reflections") or on("ao")
     e.ray_tracing_options.resolution_scale = "2"
     e.ray_tracing_options.trace_max_roughness = 0.5
@@ -767,6 +768,8 @@ def build(folder, n, dur=10.0, upto=None, samples=32, size=(1080, 1920)):
     if sum(h[0] for h in heavy) > MAX_POLYGONS:
         raise RuntimeError(f"s{n:02d}.py is too heavy to render in reasonable time: {sum(h[0] for h in heavy) / 1e6:.1f} million polygons, "
                            f"at most {MAX_POLYGONS / 1e6:g}. Use lighter models or fewer copies. Heaviest: {heavy[:4]}")
+    for p in getattr(sys.modules.get("people"), "everyone", ()):
+        p.lighten(s)
     if s.world is None:
         ambient()
     _apply_finish(samples)
@@ -785,16 +788,32 @@ def shot(t, out):
 
 
 def preview(folder, n, t=None, dur=10.0, upto=None, out=None):
-    """One quick test frame (540x960), for the live connection. Returns the picture's path: look at it."""
+    """One quick test frame (540x960), for the live connection. Returns the picture's path: look at it. It renders in a Blender
+    of its own that closes afterwards: an open scene with people would keep gigabytes that the next render needs."""
+    import json
+    import subprocess
+    import tempfile
+    import turn
+    sys.path.append(str(pathlib.Path(__file__).resolve().parents[1]))
+    import blender as tool
     folder = pathlib.Path(folder).resolve()
-    build(folder, n, dur, upto, 12, (540, 960))
     out = pathlib.Path(out) if out else folder / "check" / f"s{n:02d}-preview.png"
     out.parent.mkdir(parents=True, exist_ok=True)
-    shot(dur * 0.4 if t is None else t, out)
+    with tempfile.TemporaryDirectory() as td, turn.turn(patience=100):
+        job = pathlib.Path(td) / "job.json"
+        job.write_text(json.dumps({"folder": str(folder), "scene": n, "dur": dur, "size": (540, 960), "samples": 12, "short": True,
+                                   "frames": [{"t": dur * 0.4 if t is None else t, "out": str(out), "upto": upto}]}))
+        r = subprocess.run([bpy.app.binary_path, "--background", "--factory-startup", *tool.gpu_args(), "--python-exit-code", "1", "--python",
+                            str(pathlib.Path(__file__).with_name("run.py")), "--", str(job)],
+                           capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
+    if r.returncode:
+        text = r.stdout + r.stderr
+        raise RuntimeError("Blender ran out of memory: fewer people or lighter models in this scene" if r.returncode == -9 else
+                           text[text.rfind("Traceback"):][-3000:] if "Traceback" in text else text[-1500:])
     im = bpy.data.images.load(str(out))
     dark = max(im.pixels[1::404]) < 0.012
     bpy.data.images.remove(im)
     if dark:
-        raise RuntimeError("the picture is all black: no light reaches the set, or the graphics chip stopped (then every later test is "
-                           "black too: use  python reel.py blender_scenes <episode> --stills --scene N,  which recovers by itself)")
+        raise RuntimeError("the picture is all black: no light reaches the set, or the graphics chip stopped (then use "
+                           "python reel.py blender_scenes <episode> --stills --scene N,  which recovers by itself)")
     return str(out)

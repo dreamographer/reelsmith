@@ -344,7 +344,8 @@ class ChatManager:
         if isinstance(data, list):
             data = next((x for x in reversed(data) if isinstance(x, dict) and x.get("type") == "result"), None)
         if not isinstance(data, dict):
-            err = tail(stderr) or tail(stdout) or f"exit code {rc}"
+            err = tail(stderr) or tail(stdout) or (f"exit code {rc}" if rc is not None else "The run was cut off: Reelsmith or the computer "
+                                                   "restarted while Claude was working. What was written so far is saved. Send \"continue\" to carry on.")
             self._append(scope, {"role": "error", "text": f"Claude Code failed:\n{err}", "at": now_iso(), "confirm": None})
             return
         sid = data.get("session_id") or session_id

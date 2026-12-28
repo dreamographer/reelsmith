@@ -39,7 +39,8 @@ KINDS = {"model": "models", "texture": "textures", "hdri": "hdris"}
 
 def blender():
     """The Blender program, or None. BLENDER_PATH wins, for an unusual place."""
-    for c in (os.environ.get("BLENDER_PATH"), shutil.which("blender"), "/Applications/Blender.app/Contents/MacOS/Blender",
+    for c in (os.environ.get("BLENDER_PATH"), shutil.which("blender"), os.path.expanduser("~/.local/bin/blender"),
+              "/Applications/Blender.app/Contents/MacOS/Blender",
               *sorted(glob.glob(r"C:\Program Files\Blender Foundation\Blender*\blender.exe"), reverse=True)):
         if c and os.path.isfile(c):
             return c

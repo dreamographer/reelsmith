@@ -394,13 +394,34 @@ def figure(loc=(0, 0, 0), height=1.7, rot=0, mat=None, poses=None, name="figure"
     me.skin_vertices[0].data[0].use_root = True
     s = o.modifiers.new("sub", "SUBSURF")
     s.levels = s.render_levels = 2
+    # Bake the body once. Left live, the skin modifier rebuilds its faces every frame and the body shatters in motion blur.
+    baked = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    o.modifiers.clear()
+    o.data = baked
+    for p in baked.polygons:
+        p.use_smooth = True
     if poses:
+        import numpy as np
+        rest = np.array([BODY[j][0] for j in names])
+        v = np.empty(len(baked.vertices) * 3)
+        baked.vertices.foreach_get("co", v)
+        v = v.reshape(-1, 3)
+        near, along = [], []                                # how much each bone moves each point, and where along the bone
+        for x, y in BONES:
+            pa, pb = rest[names.index(x)], rest[names.index(y)]
+            u = np.clip((v - pa) @ (pb - pa) / ((pb - pa) @ (pb - pa)), 0, 1)
+            near.append(1 / (np.linalg.norm(v - (pa + u[:, None] * (pb - pa)), axis=1) + 0.004) ** 5)
+            along.append(u)
+        near = np.array(near) / np.sum(near, axis=0)
         o.shape_key_add(name="stand")
+        ts = [q[0] for q in poses]
         for k, (t, p) in enumerate(poses):
+            move = np.array([p.get(j, BODY[j][0]) for j in names]) - rest
+            co = v.copy()
+            for (x, y), w, u in zip(BONES, near, along):
+                co += w[:, None] * ((1 - u)[:, None] * move[names.index(x)] + u[:, None] * move[names.index(y)])
             sk = o.shape_key_add(name=f"pose{k}")
-            for j, co in p.items():
-                sk.data[names.index(j)].co = co
-            ts = [q[0] for q in poses]
+            sk.data.foreach_set("co", co.ravel())
             track = [(ts[k - 1], 0.0)] if k else []
             track.append((t, 1.0))
             if k + 1 < len(ts):
@@ -408,7 +429,7 @@ def figure(loc=(0, 0, 0), height=1.7, rot=0, mat=None, poses=None, name="figure"
             key(sk, "value", track)
     o.location, o.rotation_euler, o.scale = loc, (0, 0, math.radians(rot)), (height,) * 3
     if mat:
-        me.materials.append(mat)
+        o.data.materials.append(mat)
     skin = skin or material("skin", (.27, .13, .075), rough=.5, dirt=0, bump=.1, scale=20, sss=.25)
     hair = hair or material("hair", (.012, .009, .007), rough=.55, dirt=0, bump=.7, scale=22)
     shape("ball", (0, -.010, .934), (.090, .112, .134), mat=skin, name="head", parent=o)

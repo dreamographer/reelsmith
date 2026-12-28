@@ -21,6 +21,7 @@ installed in vendor/mpfb/ and only used by tools/blender_kit/make_person.py, whi
 import concurrent.futures
 import glob
 import hashlib
+import http.client
 import json
 import os
 import pathlib
@@ -110,14 +111,25 @@ def _download(url, out, sha):
     step = -(-size // n) if size else 0
 
     def part(i):
-        for turn in range(5):
+        first, last, got, misses = i * step, min(size, (i + 1) * step) - 1, bytearray(), 0
+        while True:
             try:
-                with ask({"Range": f"bytes={i * step}-{min(size, (i + 1) * step) - 1}"} if n > 1 else {}) as r:
-                    return r.read()
-            except OSError:
-                if turn == 4:
-                    raise
-                time.sleep(2 * turn + 1)
+                with ask({"Range": f"bytes={first + len(got)}-{last}"} if n > 1 else {}) as r:
+                    while block := r.read(1 << 18):         # in small blocks: what came before a cut is kept
+                        got += block
+                        misses = 0
+                if n == 1 or len(got) > last - first:
+                    return bytes(got)
+            except (OSError, http.client.HTTPException) as e:
+                why = e
+            else:
+                why = "the connection was cut"
+            misses += 1
+            if misses > 6:
+                sys.exit(f"{url.rsplit('/', 1)[-1]}: could not be downloaded ({why}); run this again, it goes on from the last finished file")
+            if n == 1:
+                got.clear()
+            time.sleep(3 * misses)
     with concurrent.futures.ThreadPoolExecutor(n) as ex, open(out, "wb") as f:
         for data in ex.map(part, range(n)):
             f.write(data)
@@ -140,6 +152,9 @@ def fetch_people():
         data = (user / "extensions" / ".user" / "user_default" / "mpfb" / "data").resolve()
         data.mkdir(parents=True, exist_ok=True)
         for name, sha in PACKS.items():
+            done = PEOPLE / f"done-{sha[:12]}"
+            if done.is_file():
+                continue
             print("  ", name.rsplit("/", 1)[-1], flush=True)
             _download(_MH + name, zip_, sha)
             with zipfile.ZipFile(zip_) as z:
@@ -148,6 +163,7 @@ def fetch_people():
                         sys.exit("bad file name in the download")
                     if not m.filename.startswith(("proxymeshes/", "__MACOSX")):
                         z.extract(m, data)
+            done.touch()
     (PEOPLE / "ready").write_text(PEOPLE_PIN + "\n")
     print("people ready")
 

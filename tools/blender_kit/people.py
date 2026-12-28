@@ -253,6 +253,17 @@ def person(loc=(0, 0, 0), rot=0, sex="male", age=35, height=None, build=.42, mus
     p.root.location, p.root.rotation_euler = loc, (0, 0, math.radians(rot))
     skins = [s.material for s in body.material_slots if s.material]
     _tint_skin(skins, tint)
+    for m in skins:                                         # a light behind the head drew a white line along the lip
+        if ".lips" in m.name:
+            for n in m.node_tree.nodes:
+                if n.type == "GROUP" and n.node_tree:
+                    n.node_tree = n.node_tree.copy()
+                    for q in n.node_tree.nodes:
+                        if q.type == "BSDF_PRINCIPLED":
+                            for name, value in (("Specular IOR Level", .06), ("Coat Weight", 0), ("Roughness", .55)):
+                                for l in list(q.inputs[name].links):
+                                    n.node_tree.links.remove(l)
+                                q.inputs[name].default_value = value
     hc = HAIR.get(hair_color, hair_color)
     hm, sm = _hair_material(hc, grey), _scalp_material(hc, grey)
     look = {n: m for n, m in clothes}

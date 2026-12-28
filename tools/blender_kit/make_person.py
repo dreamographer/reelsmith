@@ -487,7 +487,7 @@ def garment(kind, body, rig, h, seed, over=False):
                              cuts=[(Vector((0, 0, waist + .035)), up), (Vector((0, 0, waist - .012)), down)])
             out += [s, belt]
     elif kind == "trousers":
-        o = copy_part(body, lambda c, g, n: tights(g) and (not over or c.z < hip - .12) and (n.startswith(("upperleg", "lowerleg", "pelvis", "root", "spine05", "spine04"))), kind,
+        o = copy_part(body, lambda c, g, n: tights(g) and (not over or c.z < knee + .10) and (n.startswith(("upperleg", "lowerleg", "pelvis", "root", "spine05", "spine04"))), kind,
                       cuts=[(Vector((0, 0, ankle + .03)), down), (Vector((0, 0, waist)), up)], smooth=6, detail=1, offset=.013)
         out.append(o)
     elif kind == "shawl":                                   # over the left shoulder, across the body to the right hip
@@ -546,6 +546,12 @@ def make(spec, out):
             for n in o.data.materials[0].node_tree.nodes:
                 if n.type == "TEX_IMAGE":
                     n.image = bpy.data.images.load(str(pic))
+        if kind == "teeth":                                 # a little narrower and further back: they came through the corner of the lips
+            mid = sum((v.co for v in o.data.vertices), Vector()) / len(o.data.vertices)
+            for block in (o.data.shape_keys.key_blocks if o.data.shape_keys else [None]):
+                for v in (block.data if block else o.data.vertices):
+                    v.co.x = mid.x + (v.co.x - mid.x) * .88
+                    v.co.y += .0035
         if kind == "clothes":
             o["garment"] = name
     FaceService.load_targets(body, load_microsoft_visemes=False, load_arkit_faceunits=True)
